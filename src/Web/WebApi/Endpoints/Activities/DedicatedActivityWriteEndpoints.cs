@@ -48,10 +48,10 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
                     string.IsNullOrWhiteSpace(payload.Description) ? null : payload.Description.Trim(),
                     isTeaching, date, start, end, payload.Published, Key(payload.Period), Key(payload.CourseCode),
                     Key(payload.SectionCode), actor), ct);
+                // El cuerpo conserva el envelope compartido, igual que las consultas.
                 return result.Data!.Outcome == CreateActivityOutcome.CourseUnavailable
                     ? Results.BadRequest(new { title = "El curso y la sección indicados no están disponibles." })
-                    : Results.Created($"/api/activities/dedicated/occurrences/{result.Data.Activity?.Activity.Id}",
-                        result.Data.Activity);
+                    : Results.Created($"/api/activities/dedicated/occurrences/{result.Data.Activity?.Activity.Id}", result);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,

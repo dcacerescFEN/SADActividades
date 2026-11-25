@@ -82,6 +82,41 @@ public sealed class CreateActivityTests
         Assert.Equal(0, factory.Procedures.Calls);
     }
 
+    [Fact]
+    public async Task Each_route_rejects_the_other_category_permission_and_anonymous_requests()
+    {
+        using var factory = new ActivityTestFactory();
+        using var teaching = Enabled(factory, Permission.CREATE_TEACHING_ACTIVITY);
+        using var nonTeaching = Enabled(factory, Permission.CREATE_NON_TEACHING_ACTIVITY);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await nonTeaching.PostAsJsonAsync(Route, TeachingBody)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await teaching.PostAsJsonAsync("/api/activities/dedicated/non-teaching", TeachingBody)).StatusCode);
+        using var anonymous = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.UseSetting("Activities:EnableDedicatedReads", "true");
+            builder.UseSetting("Activities:EnableDedicatedWrites", "true");
+            builder.UseSetting("ConnectionStrings:AppConfig", "");
+        }).CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync(Route, TeachingBody)).StatusCode);
+        Assert.Equal(0, factory.Procedures.Calls);
+    }
+
+    [Theory]
+    [InlineData("isTeaching", true)]
+    [InlineData("category", "OTRO")]
+    public async Task Category_is_never_taken_from_the_body(string field, object value)
+    {
+        using var factory = new ActivityTestFactory();
+        using var client = Enabled(factory, Permission.CREATE_NON_TEACHING_ACTIVITY);
+        var body = JsonSerializer.SerializeToNode(TeachingBody)!.AsObject();
+        body[field] = JsonSerializer.SerializeToNode(value);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.PostAsJsonAsync("/api/activities/dedicated/non-teaching", body)).StatusCode);
+        Assert.Equal(0, factory.Procedures.Calls);
+    }
+
     [LegacyTrialImportTests.TrialLocalDbFact]
     public async Task Create_persists_activity_occurrence_and_audit_and_appears_in_the_calendar()
     {
