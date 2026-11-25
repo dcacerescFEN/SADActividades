@@ -3,6 +3,7 @@ using Application.Navigation;
 using Infrastructure.Configuration;
 using Infrastructure.Data;
 using Infrastructure.Services;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +20,27 @@ public static class ConfigureServices
         services.AddScoped<ISadContext>(provider => provider.GetRequiredService<SadContext>());
         services.AddScoped<ISadContextProcedures, SadContextProcedures>();
         services.AddScoped<IActivitySectorReader, ActivitySectorReader>();
+
+        services.AddDbContext<SadActivitiesContext>(options =>
+        {
+            var connection = configuration.GetConnectionString("SadActividades");
+            if (!string.IsNullOrWhiteSpace(connection))
+            {
+                SqlConnectionStringBuilder parsed;
+                try { parsed = new SqlConnectionStringBuilder(connection); }
+                catch (ArgumentException)
+                {
+                    throw new InvalidOperationException("La conexión 'SadActividades' no tiene un formato válido.");
+                }
+
+                if (!string.Equals(parsed.InitialCatalog, "SADActividades", StringComparison.OrdinalIgnoreCase)
+                    || string.IsNullOrWhiteSpace(parsed.DataSource)
+                    || !string.IsNullOrEmpty(parsed.AttachDBFilename))
+                    throw new InvalidOperationException("La conexión 'SadActividades' debe apuntar a la base dedicada 'SADActividades'.");
+            }
+
+            options.UseSqlServer(connection, sql => sql.CommandTimeout(30));
+        });
 
         // La cadena de AppConfig no se versiona. Si falta, el menú queda no disponible (503) y la API
         // sigue sirviendo health y sesión en lugar de impedir el arranque.
