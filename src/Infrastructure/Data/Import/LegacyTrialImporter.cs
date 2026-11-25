@@ -81,10 +81,60 @@ public static class LegacyTrialImporter
     public static async Task<LegacyTrialResult> ImportAsync(string connection, LegacyTrialBatch batch,
         CancellationToken cancellationToken = default)
     {
-        ValidateDestination(connection);
-        Validate(batch);
         await using var context = Open(connection);
+        return await ImportCoreAsync(context, batch, expectedExisting: null, cancellationToken);
+    }
+
+    /// <summary>Importa solo en el catálogo de pruebas ya migrado; no ejecuta DDL.</summary>
+    public static async Task<LegacyTrialResult> ImportIntoMigratedTrialAsync(string connection, string expectedServer,
+        LegacyTrialBatch batch, bool verifyOnly, CancellationToken cancellationToken = default)
+    {
+        var parsed = new SqlConnectionStringBuilder(connection);
+        if (!KeyComparer.Equals(parsed.InitialCatalog, "Sad_Actividades")
+            || string.IsNullOrWhiteSpace(parsed.DataSource) || parsed.AttachDBFilename.Length != 0
+            || parsed.FailoverPartner.Length != 0 || parsed.UserInstance)
+            throw new InvalidOperationException("La carga requiere el catálogo de pruebas Sad_Actividades ya migrado.");
+        await using var context = new SadActivitiesContext(new DbContextOptionsBuilder<SadActivitiesContext>()
+            .UseSqlServer(parsed.ConnectionString, sql => sql.CommandTimeout(20)).Options);
+        if (string.IsNullOrWhiteSpace(expectedServer)) throw new InvalidOperationException("Falta verificar la instancia SQL de pruebas.");
+        await context.Database.OpenConnectionAsync(cancellationToken);
+        var server = await context.Database.SqlQueryRaw<string>("SELECT CONVERT(nvarchar(256), SERVERPROPERTY('ServerName')) AS [Value]")
+            .SingleAsync(cancellationToken);
+        if (!KeyComparer.Equals(server, expectedServer)) throw new InvalidOperationException("La instancia SQL no coincide con la verificada.");
+        return await ImportCoreAsync(context, batch, verifyOnly ? batch.Folios.Length : 0, cancellationToken);
+    }
+
+    private static async Task<LegacyTrialResult> ImportCoreAsync(SadActivitiesContext context, LegacyTrialBatch batch,
+        int? expectedExisting, CancellationToken cancellationToken)
+    {
+        Validate(batch);
         await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        if (expectedExisting is int expected)
+        {
+            var safe = await context.Database.SqlQueryRaw<int>("""
+                SELECT CASE WHEN DB_NAME() = N'Sad_Actividades'
+                    AND HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') = 1
+                    AND NOT EXISTS (SELECT 1 FROM sys.triggers WHERE is_disabled = 0 AND parent_class = 1)
+                    AND (SELECT COUNT(*) FROM dbo.__EFMigrationsHistory) = 1
+                    AND EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory WHERE MigrationId = N'20261125145221_InitialActivitiesSchema')
+                    THEN 1 ELSE 0 END AS [Value]
+                """).SingleAsync(cancellationToken);
+            if (safe != 1) throw new InvalidOperationException("No se pudo verificar el esquema de pruebas o sus triggers de escritura.");
+
+            var requested = batch.Folios;
+            if (await context.Set<LegacyActivityMap>().CountAsync(cancellationToken) != expected
+                || await context.Set<LegacyActivityMap>().AnyAsync(x => !requested.Contains(x.SadActivityId), cancellationToken)
+                || await context.Set<Activity>().CountAsync(cancellationToken) != expected
+                || await context.Set<ActivityOccurrence>().CountAsync(cancellationToken) != expected
+                || await context.Set<NotificationOutboxEntry>().AnyAsync(cancellationToken)
+                || await context.Set<ActivityProfessor>().AnyAsync(cancellationToken)
+                || await context.Set<Professor>().AnyAsync(cancellationToken)
+                || await context.Set<ActivityAudit>().AnyAsync(cancellationToken)
+                || (expected == 0 && (await context.Set<Room>().AnyAsync(cancellationToken)
+                    || await context.Set<CourseSection>().AnyAsync(cancellationToken)
+                    || await context.Set<OccurrenceRoom>().AnyAsync(cancellationToken))))
+                throw new InvalidOperationException("El estado inicial del destino no coincide con la pasada solicitada.");
+        }
         var inserted = 0;
         var unchanged = 0;
         var links = 0;
@@ -122,6 +172,12 @@ public static class LegacyTrialImporter
             await context.SaveChangesAsync(cancellationToken);
             inserted++;
         }
+        if (expectedExisting is int required && (unchanged != required || inserted != batch.Folios.Length - required
+            || await context.Set<LegacyActivityMap>().CountAsync(cancellationToken) != batch.Folios.Length
+            || await context.Set<Activity>().CountAsync(cancellationToken) != batch.Folios.Length
+            || await context.Set<ActivityOccurrence>().CountAsync(cancellationToken) != batch.Folios.Length
+            || await context.Set<OccurrenceRoom>().CountAsync(cancellationToken) != links))
+            throw new InvalidOperationException("La carga no produjo el resultado esperado.");
         await transaction.CommitAsync(cancellationToken);
         return new LegacyTrialResult(inserted, unchanged, batch.Activities.Length, links);
     }

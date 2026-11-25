@@ -36,6 +36,12 @@ La entrada es JSON. Usa fechas de hora civil sin `Z` ni desplazamiento. Solo inc
 
 Para un ensayo real, selecciona únicamente los folios autorizados y conserva datos de origen solo en el entorno aprobado. La herramienta mantiene una actividad y una ocurrencia por folio; no reconstruye series ni profesores. Una actividad docente queda marcada como pendiente de profesor. El catálogo general de profesores y aspectos que el esquema aún no proyecta —módulo, categoría persistida o nombre de sector— deben quedar como brechas de comparación, no declararse migrados.
 
+## Resultado en `Sad_Actividades`
+
+El esquema ya estaba aplicado y se verificó sin ejecutar DDL nuevamente. La muestra autorizada se consultó por cuatro folios explícitos, conservando tipo, horarios, publicación, suspensión, tres vínculos de curso y cuatro asignaciones de sala. La carga en el catálogo dedicado usó títulos de ensayo en lugar de los títulos libres y no copió descripciones ni profesores. La primera pasada insertó cuatro actividades y ocurrencias; la segunda insertó cero y verificó las cuatro existentes. No hubo escrituras en SAD legado ni notificaciones.
+
+El CLI anterior permanece limitado a LocalDB. La carga autorizada usó un ejecutor local de esta sesión y `ImportIntoMigratedTrialAsync`, que exige la instancia previamente verificada, el catálogo ya migrado y el estado esperado de cada pasada. El ensayo no cambia la fuente de lectura de la API ni acredita paridad de campos fuera del esquema; esos límites se mantienen para la etapa 3.
+
 ## Pruebas
 
 ```sh

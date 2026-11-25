@@ -22,7 +22,7 @@
 - Aplicar la migración inicial solo en un entorno de pruebas autorizado. Preparar una importación repetible de catálogos, folios, ocurrencias y salas.
 - No deducir profesores a partir de nombres ni agrupar folios en series sin evidencia.
 
-**Salida:** dos ejecuciones de la importación no duplican datos; la muestra importada se puede consultar y comparar con la línea base. El [procedimiento de ensayo local](importacion-ensayo-sad.md) ya se verificó con datos sintéticos; la comparación con la muestra de SAD queda pendiente.
+**Salida:** dos ejecuciones de la importación no duplican datos; la muestra importada se puede consultar y comparar con la línea base. **Etapa cerrada.** El [ensayo de importación](importacion-ensayo-sad.md) pasó con datos sintéticos y con cuatro folios reales minimizados en `Sad_Actividades`: 4 inserciones en la primera pasada y 0 en la segunda.
 
 ### Etapa 3 — Primera versión funcional: alta y edición individual
 
@@ -58,4 +58,4 @@
 - **Ocupación:** identificar qué módulos consultan y reservan las mismas salas. No habilitar escrituras compartidas hasta acordar una autoridad de disponibilidad que todos respeten.
 - **Datos y reversión:** comparar el resultado de una importación de ensayo, definir fecha inicial de migración y estrategia de reversión, pausar las escrituras legadas al cortar e importar el último delta. No escribir en las dos bases.
 
-**Estado:** etapa 1 cerrada con la [comparación por folio](linea-base-sad-legado.md). La siguiente etapa es el esquema y la importación de ensayo en una base de pruebas autorizada. La primera versión funcional se alcanza al cerrar la etapa 3; las etapas 4 a 6 amplían el alcance y preparan el corte.
+**Estado:** etapas 1 y 2 cerradas con la [comparación por folio](linea-base-sad-legado.md) y el [ensayo de importación](importacion-ensayo-sad.md). La siguiente etapa es alta y edición individual. La primera versión funcional se alcanza al cerrar la etapa 3; las etapas 4 a 6 amplían el alcance y preparan el corte.

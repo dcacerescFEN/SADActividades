@@ -47,6 +47,21 @@ public sealed class LegacyTrialImportTests
         await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => LegacyTrialImporter.ParseSnapshotAsync(stream));
     }
 
+    [Theory]
+    [InlineData("Sad")]
+    [InlineData("master")]
+    [InlineData("Sad_Actividades_Trial_Test")]
+    public async Task Migrated_trial_load_refuses_other_catalogs_before_connecting(string catalog)
+    {
+        var cs = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder
+        {
+            DataSource = "invalid.example.test", InitialCatalog = catalog, IntegratedSecurity = true,
+        }.ConnectionString;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            LegacyTrialImporter.ImportIntoMigratedTrialAsync(cs, "test", new([1], [], []), verifyOnly: false));
+        Assert.Equal("La carga requiere el catálogo de pruebas Sad_Actividades ya migrado.", error.Message);
+    }
+
     [TrialLocalDbFact]
     public async Task A_second_pass_is_unchanged_and_conflicts_rollback_the_batch()
     {
