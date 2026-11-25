@@ -1,6 +1,8 @@
 using Domain.Entities.SADActividades;
 using Infrastructure.Data.Import;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Xunit;
 
 namespace WebApi.Tests;
@@ -89,6 +91,41 @@ public sealed class LegacyTrialImportTests
         Console.WriteLine("Ensayo aislado: primera pasada 1 inserción, segunda 0, conflicto revertido.");
     }
 
+    [TrialLocalDbFact]
+    public async Task A_stage_two_sample_replays_without_inferring_classification()
+    {
+        var connection = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder
+        {
+            DataSource = @"(localdb)\SadActivitiesTrial",
+            InitialCatalog = $"Sad_Actividades_Trial_{Guid.NewGuid():N}",
+            IntegratedSecurity = true,
+        }.ConnectionString;
+        await using (var schema = LegacyTrialImporter.Open(connection))
+        {
+            var migrator = schema.GetService<IMigrator>();
+            await migrator.MigrateAsync("20261125145221_InitialActivitiesSchema");
+            await schema.Database.ExecuteSqlRawAsync("""
+                INSERT INTO dbo.Activities ([Type], Title, Published, NeedsProfessorAssignment)
+                VALUES (N'CLASE', N'Ensayo', 1, 1);
+                INSERT INTO dbo.ActivityOccurrences (ActivityId, StartsAt, EndsAt, Suspended)
+                VALUES (SCOPE_IDENTITY(), '2025-12-24T09:00:00', '2025-12-24T10:00:00', 0);
+                INSERT INTO dbo.LegacyActivityMap (SadActivityId, ActivityOccurrenceId)
+                VALUES (1, SCOPE_IDENTITY());
+                """);
+            await migrator.MigrateAsync();
+        }
+
+        var start = new DateTime(2025, 12, 24, 9, 0, 0);
+        var row = new LegacyTrialRow(1, "CLASE", "Ensayo", null, true, true, false,
+            start, start.AddHours(1), null, []);
+        Assert.Equal(new LegacyTrialResult(0, 1, 1, 0),
+            await LegacyTrialImporter.ImportAsync(connection, new([1L], [row], [])));
+        await using var context = LegacyTrialImporter.Open(connection);
+        var activity = await context.Set<Activity>().SingleAsync();
+        Assert.Null(activity.IsTeaching);
+        Assert.True(activity.NeedsProfessorAssignment);
+    }
+
     private static async Task<(long Id, long Folio, DateTime Start, int Rooms, bool Suspended, bool NeedsProfessor)> Read(string connection)
     {
         await using var context = LegacyTrialImporter.Open(connection);
@@ -104,6 +141,7 @@ public sealed class LegacyTrialImportTests
         Assert.Equal(await context.Set<CourseSection>().Select(x => x.Id).SingleAsync(), activity.CourseSectionId);
         Assert.Empty(await context.Set<ActivityProfessor>().ToListAsync());
         Assert.Empty(await context.Set<NotificationOutboxEntry>().ToListAsync());
+        Assert.True(activity.IsTeaching);
         Assert.True(activity.NeedsProfessorAssignment);
         Assert.True(occurrence.Suspended);
         return (occurrence.Id, map.SadActivityId, occurrence.StartsAt, await context.Set<Room>().CountAsync(),

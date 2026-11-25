@@ -16,6 +16,10 @@ dotnet ef database update InitialActivitiesSchema --project src/Infrastructure -
 
 Después, verificá que el historial registra `InitialActivitiesSchema` y que están las diez tablas esperadas. No uses `database update 0` como rollback operativo: la reversión elimina las tablas y sus datos. Una reversión real requiere autorización y una estrategia de respaldo aparte.
 
+## Clasificación para la etapa 3
+
+La migración `AddActivityClassification` agrega `Activities.IsTeaching`, separado de `NeedsProfessorAssignment`. `NULL` significa que la clasificación no está verificada; no equivale a una actividad no docente. La migración no modifica filas anteriores, y la clasificación de una actividad importada previamente se debe verificar en el catálogo de tipos de SAD antes de habilitar filtros o permisos que dependan de ella. No se usa la presencia de un curso como sustituto de la categoría.
+
 ## Invariantes y límites
 
 - Las fechas de ocurrencia conservan el horario civil de operación; la API futura debe definir la zona horaria al traducir filtros y presentar cambios de hora. Auditoría y baja guardan desplazamiento explícito.

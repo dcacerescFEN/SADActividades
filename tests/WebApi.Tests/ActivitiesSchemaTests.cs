@@ -18,7 +18,7 @@ public sealed class ActivitiesSchemaTests
         using var scope = provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SadActivitiesContext>();
         Assert.Equal("Sad_Actividades", db.Database.GetDbConnection().Database);
-        Assert.Single(db.Database.GetMigrations());
+        Assert.Equal(2, db.Database.GetMigrations().Count());
         Assert.Equal(10, db.Model.GetEntityTypes().Count());
         Assert.All(db.Model.GetEntityTypes(), entity =>
         {
@@ -34,6 +34,18 @@ public sealed class ActivitiesSchemaTests
         Assert.Contains("FOREIGN KEY ([ProfessorId]) REFERENCES [Professors]", sql);
         Assert.Contains("FOREIGN KEY ([RoomId]) REFERENCES [Rooms]", sql);
         Assert.Contains("[RowVersion] rowversion NOT NULL", sql);
+    }
+
+    [Fact]
+    public void Classification_is_nullable_and_is_not_backfilled_from_pending_assignment()
+    {
+        using var provider = BuildProvider("Server=example;Database=Sad_Actividades;Integrated Security=True");
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SadActivitiesContext>();
+        var sql = db.GetService<IMigrator>().GenerateScript("20261125145221_InitialActivitiesSchema");
+        Assert.Contains("ALTER TABLE [Activities] ADD [IsTeaching] bit NULL", sql);
+        Assert.DoesNotContain("UPDATE [Activities]", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("NeedsProfessorAssignment", sql, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

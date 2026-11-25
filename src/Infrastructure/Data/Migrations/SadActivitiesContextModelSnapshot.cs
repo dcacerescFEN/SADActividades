@@ -37,6 +37,9 @@ namespace Infrastructure.Data.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
+                    b.Property<bool?>("IsTeaching")
+                        .HasColumnType("bit");
+
                     b.Property<bool>("NeedsProfessorAssignment")
                         .HasColumnType("bit");
 

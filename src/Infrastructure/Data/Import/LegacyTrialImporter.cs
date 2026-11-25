@@ -115,8 +115,9 @@ public static class LegacyTrialImporter
                 SELECT CASE WHEN DB_NAME() = N'Sad_Actividades'
                     AND HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') = 1
                     AND NOT EXISTS (SELECT 1 FROM sys.triggers WHERE is_disabled = 0 AND parent_class = 1)
-                    AND (SELECT COUNT(*) FROM dbo.__EFMigrationsHistory) = 1
+                    AND (SELECT COUNT(*) FROM dbo.__EFMigrationsHistory) = 2
                     AND EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory WHERE MigrationId = N'20261125145221_InitialActivitiesSchema')
+                    AND COL_LENGTH(N'dbo.Activities', N'IsTeaching') IS NOT NULL
                     THEN 1 ELSE 0 END AS [Value]
                 """).SingleAsync(cancellationToken);
             if (safe != 1) throw new InvalidOperationException("No se pudo verificar el esquema de pruebas o sus triggers de escritura.");
@@ -160,7 +161,7 @@ public static class LegacyTrialImporter
             if (map is not null) throw Conflict(row.Folio);
 
             var activity = new Activity { Title = row.Title, Type = row.Type, Description = row.Description,
-                Published = row.Published, NeedsProfessorAssignment = row.Teaching, CourseSectionId = course };
+                Published = row.Published, IsTeaching = row.Teaching, NeedsProfessorAssignment = row.Teaching, CourseSectionId = course };
             context.Add(activity);
             await context.SaveChangesAsync(cancellationToken);
             occurrence = new ActivityOccurrence { ActivityId = activity.Id, StartsAt = row.StartsAt,
@@ -198,6 +199,7 @@ public static class LegacyTrialImporter
             .Select(x => x.RoomId).OrderBy(id => id).ToArrayAsync(ct);
         if (activity is null || activity.CourseSectionId != course || activity.Title != row.Title || activity.Type != row.Type
             || activity.Description != row.Description || activity.Published != row.Published
+            || (activity.IsTeaching.HasValue && activity.IsTeaching.Value != row.Teaching)
             || activity.NeedsProfessorAssignment != row.Teaching || occurrence.StartsAt != row.StartsAt
             || occurrence.EndsAt != row.EndsAt || occurrence.Suspended != row.Suspended || occurrence.DeletedAt is not null
             || !actualRooms.SequenceEqual(roomIds.Order())) throw Conflict(row.Folio);
