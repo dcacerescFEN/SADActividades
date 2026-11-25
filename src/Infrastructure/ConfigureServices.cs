@@ -1,3 +1,4 @@
+using Application.Activities.Queries;
 using Application.Common.Interfaces;
 using Application.Navigation;
 using Infrastructure.Configuration;
@@ -41,6 +42,7 @@ public static class ConfigureServices
 
             options.UseSqlServer(connection, sql => sql.CommandTimeout(30));
         });
+        services.AddScoped<ISadActivitiesContext>(provider => provider.GetRequiredService<SadActivitiesContext>());
 
         // La cadena de AppConfig no se versiona. Si falta, el menú queda no disponible (503) y la API
         // sigue sirviendo health y sesión en lugar de impedir el arranque.

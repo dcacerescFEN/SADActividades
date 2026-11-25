@@ -104,6 +104,78 @@ public static class LegacyTrialImporter
         return await ImportCoreAsync(context, batch, verifyOnly ? batch.Folios.Length : 0, cancellationToken);
     }
 
+    /// <summary>
+    /// Completa la clasificación de los folios ya importados usando una correspondencia verificada
+    /// en el origen. No infiere categorías y no sobrescribe una clasificación contradictoria.
+    /// </summary>
+    public static async Task<int> ClassifyImportedAsync(string connection, string expectedServer,
+        IReadOnlyDictionary<long, bool> verified, string actor, CancellationToken cancellationToken = default)
+    {
+        if (verified.Count is 0 or > 20 || verified.Keys.Any(x => x <= 0) || string.IsNullOrWhiteSpace(actor)
+            || actor.Length > 256 || actor.Any(char.IsControl) || string.IsNullOrWhiteSpace(expectedServer))
+            throw new InvalidDataException("La clasificación verificada o el actor no son válidos.");
+        var parsed = new SqlConnectionStringBuilder(connection);
+        if (!KeyComparer.Equals(parsed.InitialCatalog, "Sad_Actividades") || string.IsNullOrWhiteSpace(parsed.DataSource)
+            || parsed.AttachDBFilename.Length != 0 || parsed.FailoverPartner.Length != 0 || parsed.UserInstance)
+            throw new InvalidOperationException("La clasificación requiere el catálogo de pruebas Sad_Actividades ya migrado.");
+        await using var context = new SadActivitiesContext(new DbContextOptionsBuilder<SadActivitiesContext>()
+            .UseSqlServer(parsed.ConnectionString, sql => sql.CommandTimeout(20)).Options);
+        await context.Database.OpenConnectionAsync(cancellationToken);
+        var server = await context.Database.SqlQueryRaw<string>("SELECT CONVERT(nvarchar(256), SERVERPROPERTY('ServerName')) AS [Value]")
+            .SingleAsync(cancellationToken);
+        if (!KeyComparer.Equals(server, expectedServer)) throw new InvalidOperationException("La instancia SQL no coincide con la verificada.");
+
+        var schema = await context.Database.SqlQueryRaw<int>("""
+            SELECT CASE WHEN DB_NAME() = N'Sad_Actividades' AND COL_LENGTH(N'dbo.Activities', N'IsTeaching') IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM sys.triggers WHERE is_disabled = 0 AND parent_class = 1)
+                THEN 1 ELSE 0 END AS [Value]
+            """).SingleAsync(cancellationToken);
+        if (schema != 1) throw new InvalidOperationException("El esquema de pruebas no admite la clasificación todavía.");
+
+        return await ClassifyCoreAsync(context, verified, actor, cancellationToken);
+    }
+
+    /// <summary>Aplica la clasificación sobre un contexto de ensayo explícito; administra su propia transacción.</summary>
+    public static async Task<int> ClassifyCoreAsync(SadActivitiesContext context, IReadOnlyDictionary<long, bool> verified,
+        string actor, CancellationToken cancellationToken = default)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var maps = await context.Set<LegacyActivityMap>().ToDictionaryAsync(x => x.SadActivityId, x => x.ActivityOccurrenceId, cancellationToken);
+        if (!maps.Keys.Order().SequenceEqual(verified.Keys.Order()))
+            throw new InvalidDataException("La clasificación verificada no corresponde exactamente a los folios importados.");
+
+        var updated = 0;
+        foreach (var (folio, teaching) in verified.OrderBy(x => x.Key))
+        {
+            var occurrence = await context.Set<ActivityOccurrence>().FindAsync([maps[folio]], cancellationToken)
+                ?? throw new InvalidDataException($"El folio {folio} no tiene ocurrencia asociada.");
+            var activity = await context.Set<Activity>().FindAsync([occurrence.ActivityId], cancellationToken)
+                ?? throw new InvalidDataException($"El folio {folio} no tiene actividad asociada.");
+            if (activity.IsTeaching == teaching) continue;
+            if (activity.IsTeaching is not null) throw new InvalidDataException($"El folio {folio} ya tiene otra clasificación.");
+            activity.IsTeaching = teaching;
+            context.Add(new ActivityAudit
+            {
+                ActivityId = activity.Id,
+                ActivityOccurrenceId = occurrence.Id,
+                Actor = actor,
+                Action = "clasificacion-verificada",
+                RecordedAt = DateTimeOffset.UtcNow,
+                Payload = $"{{\"folio\":{folio},\"isTeaching\":{teaching.ToString().ToLowerInvariant()}}}",
+            });
+            updated++;
+        }
+        await context.SaveChangesAsync(cancellationToken);
+        var classified = await (from map in context.Set<LegacyActivityMap>()
+                                join occurrence in context.Set<ActivityOccurrence>() on map.ActivityOccurrenceId equals occurrence.Id
+                                join activity in context.Set<Activity>() on occurrence.ActivityId equals activity.Id
+                                where activity.IsTeaching == null
+                                select map.SadActivityId).AnyAsync(cancellationToken);
+        if (classified) throw new InvalidDataException("Quedaron folios importados sin clasificar.");
+        await transaction.CommitAsync(cancellationToken);
+        return updated;
+    }
+
     private static async Task<LegacyTrialResult> ImportCoreAsync(SadActivitiesContext context, LegacyTrialBatch batch,
         int? expectedExisting, CancellationToken cancellationToken)
     {
@@ -127,10 +199,6 @@ public static class LegacyTrialImporter
                 || await context.Set<LegacyActivityMap>().AnyAsync(x => !requested.Contains(x.SadActivityId), cancellationToken)
                 || await context.Set<Activity>().CountAsync(cancellationToken) != expected
                 || await context.Set<ActivityOccurrence>().CountAsync(cancellationToken) != expected
-                || await context.Set<NotificationOutboxEntry>().AnyAsync(cancellationToken)
-                || await context.Set<ActivityProfessor>().AnyAsync(cancellationToken)
-                || await context.Set<Professor>().AnyAsync(cancellationToken)
-                || await context.Set<ActivityAudit>().AnyAsync(cancellationToken)
                 || (expected == 0 && (await context.Set<Room>().AnyAsync(cancellationToken)
                     || await context.Set<CourseSection>().AnyAsync(cancellationToken)
                     || await context.Set<OccurrenceRoom>().AnyAsync(cancellationToken))))

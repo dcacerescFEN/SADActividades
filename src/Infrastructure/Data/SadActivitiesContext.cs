@@ -1,11 +1,24 @@
+using Application.Common.Interfaces;
 using Domain.Entities.SADActividades;
 using Microsoft.EntityFrameworkCore;
 
 namespace Infrastructure.Data;
 
 /// <summary>Modelo del catálogo dedicado a Actividades, separado del SAD legado.</summary>
-public sealed class SadActivitiesContext(DbContextOptions<SadActivitiesContext> options) : DbContext(options)
+public sealed class SadActivitiesContext(DbContextOptions<SadActivitiesContext> options) : DbContext(options), ISadActivitiesContext
 {
+// Getters de solo lectura: Application consulta con LINQ sin conocer este contexto.
+    public DbSet<Activity> Activities => Set<Activity>();
+    public DbSet<ActivityOccurrence> ActivityOccurrences => Set<ActivityOccurrence>();
+    public DbSet<ActivityProfessor> ActivityProfessors => Set<ActivityProfessor>();
+    public DbSet<OccurrenceRoom> OccurrenceRooms => Set<OccurrenceRoom>();
+    public DbSet<Professor> Professors => Set<Professor>();
+    public DbSet<CourseSection> CourseSections => Set<CourseSection>();
+    public DbSet<Room> Rooms => Set<Room>();
+    public DbSet<ActivityAudit> ActivityAudits => Set<ActivityAudit>();
+    public DbSet<LegacyActivityMap> LegacyActivityMaps => Set<LegacyActivityMap>();
+    public DbSet<NotificationOutboxEntry> NotificationOutbox => Set<NotificationOutboxEntry>();
+
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.Entity<Activity>(entity =>

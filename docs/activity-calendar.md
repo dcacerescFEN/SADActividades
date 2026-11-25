@@ -49,6 +49,12 @@ Los filtros conservan la representación legada: el sector viaja como **nombre**
 
 Las vistas comparten fecha, categoría, sector y ubicación. La semana corre de lunes a domingo y carga siete consultas diarias acotadas al mismo endpoint, con los mismos filtros. Se conserva `DIA` porque `SEMANA` depende de la configuración de inicio de semana de SQL Server y puede omitir actividades que cruzan el límite del domingo. La interfaz no muestra una semana parcial si una consulta falla. Cambiar filtros cancela la consulta anterior y descarta sus resultados; no cambia el contrato de la API.
 
+## API dedicada de ensayo
+
+Solo en `Development` y con `Activities__EnableDedicatedReads=true`, se habilitan `GET /api/activities/dedicated`, `GET /api/activities/dedicated/catalogs` y `GET /api/activities/dedicated/occurrences/{id}`. Las tres rutas exigen acceso al módulo y permiso de consulta. No cambian las rutas legadas ni las usan como alternativa si falla `Sad_Actividades`. Requieren el esquema con `AddActivityClassification` y una conexión autorizada de pruebas.
+
+El listado acepta `date`, `category`, `sector` y `location`. En el catálogo dedicado, sector es el código de la sala. Si se seleccionan sector y ubicación, ambos deben corresponder a la misma sala asignada. Las filas sin clasificación aparecen en **Todas**, pero no se presentan como docentes ni como no docentes. El identificador `id` es una cadena decimal de ocurrencia y `legacyFolio` es solo una referencia al sistema anterior. Las pantallas existentes siguen usando las rutas legadas hasta su integración explícita en la etapa 3.
+
 ## Adaptadores de datos
 
 - Los procedimientos se invocan mediante wrappers tipados sobre `ISadContextProcedures`; cada llamada usa parámetros, no SQL concatenado.
