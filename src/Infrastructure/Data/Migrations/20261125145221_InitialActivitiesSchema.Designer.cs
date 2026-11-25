@@ -25,7 +25,7 @@ namespace Infrastructure.Data.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
-            modelBuilder.Entity("Infrastructure.Data.Activity", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.Activity", b =>
                 {
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
@@ -69,7 +69,7 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("Activities", (string)null);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.ActivityAudit", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.ActivityAudit", b =>
                 {
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
@@ -109,7 +109,7 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("ActivityAudit", (string)null);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.ActivityOccurrence", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.ActivityOccurrence", b =>
                 {
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
@@ -151,7 +151,7 @@ namespace Infrastructure.Data.Migrations
                         });
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.ActivityProfessor", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.ActivityProfessor", b =>
                 {
                     b.Property<long>("ActivityId")
                         .HasColumnType("bigint");
@@ -166,7 +166,7 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("ActivityProfessors", (string)null);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.CourseSection", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.CourseSection", b =>
                 {
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
@@ -208,7 +208,7 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("CourseSections", (string)null);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.LegacyActivityMap", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.LegacyActivityMap", b =>
                 {
                     b.Property<long>("SadActivityId")
                         .HasColumnType("bigint");
@@ -224,7 +224,7 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("LegacyActivityMap", (string)null);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.NotificationOutboxEntry", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.NotificationOutboxEntry", b =>
                 {
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
@@ -263,7 +263,7 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("NotificationOutbox", (string)null);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.OccurrenceRoom", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.OccurrenceRoom", b =>
                 {
                     b.Property<long>("ActivityOccurrenceId")
                         .HasColumnType("bigint");
@@ -278,7 +278,7 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("OccurrenceRooms", (string)null);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.Professor", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.Professor", b =>
                 {
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
@@ -308,7 +308,7 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("Professors", (string)null);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.Room", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.Room", b =>
                 {
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
@@ -347,70 +347,70 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("Rooms", (string)null);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.Activity", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.Activity", b =>
                 {
-                    b.HasOne("Infrastructure.Data.CourseSection", null)
+                    b.HasOne("Domain.Entities.SADActividades.CourseSection", null)
                         .WithMany()
                         .HasForeignKey("CourseSectionId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.ActivityAudit", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.ActivityAudit", b =>
                 {
-                    b.HasOne("Infrastructure.Data.Activity", null)
+                    b.HasOne("Domain.Entities.SADActividades.Activity", null)
                         .WithMany()
                         .HasForeignKey("ActivityId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("Infrastructure.Data.ActivityOccurrence", null)
+                    b.HasOne("Domain.Entities.SADActividades.ActivityOccurrence", null)
                         .WithMany()
                         .HasForeignKey("ActivityOccurrenceId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.ActivityOccurrence", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.ActivityOccurrence", b =>
                 {
-                    b.HasOne("Infrastructure.Data.Activity", null)
+                    b.HasOne("Domain.Entities.SADActividades.Activity", null)
                         .WithMany()
                         .HasForeignKey("ActivityId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.ActivityProfessor", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.ActivityProfessor", b =>
                 {
-                    b.HasOne("Infrastructure.Data.Activity", null)
+                    b.HasOne("Domain.Entities.SADActividades.Activity", null)
                         .WithMany()
                         .HasForeignKey("ActivityId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("Infrastructure.Data.Professor", null)
+                    b.HasOne("Domain.Entities.SADActividades.Professor", null)
                         .WithMany()
                         .HasForeignKey("ProfessorId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.LegacyActivityMap", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.LegacyActivityMap", b =>
                 {
-                    b.HasOne("Infrastructure.Data.ActivityOccurrence", null)
+                    b.HasOne("Domain.Entities.SADActividades.ActivityOccurrence", null)
                         .WithMany()
                         .HasForeignKey("ActivityOccurrenceId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Infrastructure.Data.OccurrenceRoom", b =>
+            modelBuilder.Entity("Domain.Entities.SADActividades.OccurrenceRoom", b =>
                 {
-                    b.HasOne("Infrastructure.Data.ActivityOccurrence", null)
+                    b.HasOne("Domain.Entities.SADActividades.ActivityOccurrence", null)
                         .WithMany()
                         .HasForeignKey("ActivityOccurrenceId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("Infrastructure.Data.Room", null)
+                    b.HasOne("Domain.Entities.SADActividades.Room", null)
                         .WithMany()
                         .HasForeignKey("RoomId")
                         .OnDelete(DeleteBehavior.Restrict)

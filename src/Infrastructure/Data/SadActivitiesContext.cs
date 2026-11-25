@@ -1,3 +1,4 @@
+using Domain.Entities.SADActividades;
 using Microsoft.EntityFrameworkCore;
 
 namespace Infrastructure.Data;
@@ -87,94 +88,4 @@ public sealed class SadActivitiesContext(DbContextOptions<SadActivitiesContext> 
             entity.HasIndex(x => x.AvailableAt).HasFilter("[DispatchedAt] IS NULL");
         });
     }
-}
-
-internal sealed class Activity
-{
-    public long Id { get; set; }
-    public long? CourseSectionId { get; set; }
-    public required string Type { get; set; }
-    public required string Title { get; set; }
-    public string? Description { get; set; }
-    public bool Published { get; set; }
-    public bool NeedsProfessorAssignment { get; set; }
-    public byte[] RowVersion { get; set; } = [];
-}
-
-internal sealed class ActivityOccurrence
-{
-    public long Id { get; set; }
-    public long ActivityId { get; set; }
-    public DateTime StartsAt { get; set; }
-    public DateTime EndsAt { get; set; }
-    public bool Suspended { get; set; }
-    public DateTimeOffset? DeletedAt { get; set; }
-    public byte[] RowVersion { get; set; } = [];
-}
-
-internal sealed class Professor
-{
-    public long Id { get; set; }
-    public required string SadCode { get; set; }
-    public required string Name { get; set; }
-    public bool Active { get; set; }
-}
-
-internal sealed class CourseSection
-{
-    public long Id { get; set; }
-    public required string Period { get; set; }
-    public required string CourseCode { get; set; }
-    public required string SectionCode { get; set; }
-    public required string Name { get; set; }
-    public bool Active { get; set; }
-}
-
-internal sealed class Room
-{
-    public long Id { get; set; }
-    public required string SadCode { get; set; }
-    public required string Name { get; set; }
-    public required string Sector { get; set; }
-    public bool IsHybrid { get; set; }
-    public bool Active { get; set; }
-}
-
-internal sealed class ActivityProfessor
-{
-    public long ActivityId { get; set; }
-    public long ProfessorId { get; set; }
-}
-
-internal sealed class OccurrenceRoom
-{
-    public long ActivityOccurrenceId { get; set; }
-    public long RoomId { get; set; }
-}
-
-internal sealed class ActivityAudit
-{
-    public long Id { get; set; }
-    public long ActivityId { get; set; }
-    public long? ActivityOccurrenceId { get; set; }
-    public required string Actor { get; set; }
-    public required string Action { get; set; }
-    public DateTimeOffset RecordedAt { get; set; }
-    public required string Payload { get; set; }
-}
-
-internal sealed class LegacyActivityMap
-{
-    public long SadActivityId { get; set; }
-    public long ActivityOccurrenceId { get; set; }
-}
-
-internal sealed class NotificationOutboxEntry
-{
-    public long Id { get; set; }
-    public required string Kind { get; set; }
-    public required string DeduplicationKey { get; set; }
-    public required string Payload { get; set; }
-    public DateTimeOffset AvailableAt { get; set; }
-    public DateTimeOffset? DispatchedAt { get; set; }
 }

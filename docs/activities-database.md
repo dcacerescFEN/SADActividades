@@ -1,6 +1,6 @@
 # Base dedicada SADActividades
 
-La migración `InitialActivitiesSchema` vive en `src/Infrastructure/Data/Migrations`. Crea el esquema de actividades, ocurrencias, profesores por actividad, salas por ocurrencia, catálogos locales, auditoría, mapa de folios y cola de notificaciones. No importa datos, no cambia los procedimientos de SAD y no cambia la fuente del calendario actual.
+Las entidades viven en `src/Domain/Entities/SADActividades`. El contexto y los mapeos EF viven en Infrastructure; la migración `InitialActivitiesSchema` está en `src/Infrastructure/Data/Migrations`. Crea el esquema de actividades, ocurrencias, profesores por actividad, salas por ocurrencia, catálogos locales, auditoría, mapa de folios y cola de notificaciones. No importa datos, no cambia los procedimientos de SAD y no cambia la fuente del calendario actual.
 
 ## Configuración y aplicación
 

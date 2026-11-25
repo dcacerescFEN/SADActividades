@@ -19,6 +19,12 @@ public sealed class ActivitiesSchemaTests
         var db = scope.ServiceProvider.GetRequiredService<SadActivitiesContext>();
         Assert.Equal("SADActividades", db.Database.GetDbConnection().Database);
         Assert.Single(db.Database.GetMigrations());
+        Assert.Equal(10, db.Model.GetEntityTypes().Count());
+        Assert.All(db.Model.GetEntityTypes(), entity =>
+        {
+            Assert.Equal("Domain.Entities.SADActividades", entity.ClrType.Namespace);
+            Assert.Equal("Domain", entity.ClrType.Assembly.GetName().Name);
+        });
         Assert.False(db.Database.HasPendingModelChanges());
         var sql = db.GetService<IMigrator>().GenerateScript();
         foreach (var table in new[] { "Activities", "ActivityOccurrences", "ActivityProfessors", "OccurrenceRooms",
