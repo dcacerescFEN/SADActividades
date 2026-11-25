@@ -44,6 +44,7 @@ describe('paridad de filtros del calendario', () => {
 
   it('descarta un detalle que llega después de cambiar los filtros', async () => {
     const fixture = create();
+    (fixture.nativeElement.querySelector('[data-view="day"]') as HTMLButtonElement).click();
     fixture.debugElement.query(By.css('form')).triggerEventHandler('ngSubmit');
     fixture.detectChanges();
     controller.expectOne(request => request.url === '/api/activities')

@@ -25,10 +25,11 @@ describe('ActivitiesHome', () => {
   afterEach(() => controller.verify());
 
   /** Crea la pantalla y resuelve la carga inicial de catálogos. */
-  function create(): ComponentFixture<ActivitiesHome> {
+  function create(mode: 'day' | 'week' = 'day'): ComponentFixture<ActivitiesHome> {
     const fixture = TestBed.createComponent(ActivitiesHome);
     fixture.detectChanges();
     controller.expectOne(request => request.url === '/api/activities/catalogs').flush(catalogs);
+    if (mode === 'day') fixture.nativeElement.querySelector('[data-view="day"]')?.click();
     fixture.detectChanges();
     return fixture;
   }
@@ -45,6 +46,49 @@ describe('ActivitiesHome', () => {
       .flush(body, { status, statusText: status === 200 ? 'OK' : 'Error' });
     fixture.detectChanges();
   }
+
+  it('muestra la semana por defecto y abre la agenda del día con los mismos filtros', async () => {
+    const fixture = create('week');
+    const view = fixture.nativeElement as HTMLElement;
+    expect(view.querySelector('[data-view="week"]')?.getAttribute('aria-pressed')).toBe('true');
+    fixture.componentInstance.form.patchValue({ date: '2024-06-02', category: '1' });
+    submit(fixture);
+    const week = controller.match(item => item.url === '/api/activities');
+    expect(week.map(item => item.request.params.get('date'))).toEqual([
+      '2024-05-27', '2024-05-28', '2024-05-29', '2024-05-30', '2024-05-31', '2024-06-01', '2024-06-02',
+    ]);
+    for (const item of [...week].reverse()) {
+      expect(item.request.params.get('category')).toBe('1');
+      item.flush(item === week[6] ? { ...emptyPage, data: [{ ...row, date: '02/06/2024' }] } : emptyPage);
+    }
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(view.querySelectorAll('time[datetime]')).toHaveLength(7);
+    expect(view.querySelector('time[datetime="2024-06-02"]')?.closest('article')?.textContent).toContain('Seminario');
+    view.querySelector<HTMLButtonElement>('[data-view="day"]')?.click();
+    const day = controller.expectOne(item => item.url === '/api/activities');
+    expect(day.request.params.get('date')).toBe('2024-06-02');
+    expect(day.request.params.get('category')).toBe('1');
+    day.flush({ ...emptyPage, data: [row] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(view.querySelector('[data-view="day"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(view.querySelector('app-table')?.textContent).toContain('Seminario');
+  });
+
+  it('no presenta una semana parcial como válida si falla una de sus consultas', async () => {
+    const fixture = create('week');
+    submit(fixture);
+    const requests = controller.match(item => item.url === '/api/activities');
+    expect(requests).toHaveLength(7);
+    requests[0].flush({ ...emptyPage, data: [row] });
+    requests[1].flush({ detail: 'sql interno' }, { status: 503, statusText: 'Error' });
+    expect(requests.slice(2).every(request => request.cancelled)).toBe(true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain('No fue posible cargar');
+    expect(fixture.nativeElement.textContent).not.toContain('Seminario');
+  });
 
   it('muestra la carga, las filas y el detalle de una actividad', async () => {
     const fixture = create();
@@ -108,8 +152,8 @@ describe('ActivitiesHome', () => {
     date.value = '2024-05-02';
     date.dispatchEvent(new Event('input'));
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('p[role="status"]')?.textContent).not.toContain('Seminario');
-    previous.flush({ success: true, message: '', data: [row] });
+    expect(fixture.nativeElement.querySelector('p[role="status"]')).toBeNull();
+    expect(previous.cancelled).toBe(true);
     await fixture.whenStable();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-table')).toBeNull();

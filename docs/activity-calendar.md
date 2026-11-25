@@ -4,7 +4,7 @@ Este documento describe la primera migración funcional de la pestaña Actividad
 
 ## Alcance
 
-- Consulta del calendario de un día con los mismos filtros del sistema legado.
+- Calendario semanal por defecto y agenda diaria con los mismos filtros del sistema legado. **Consultar** carga la vista seleccionada. Desde el calendario, el encabezado de un día abre su agenda.
 - Detalle de una actividad por folio.
 - Catálogos necesarios para los filtros: categoría, tipo, sector y ubicación.
 
@@ -44,6 +44,10 @@ La consulta diaria conserva la invocación legada de `spRec_Actividades` (`SAD/A
 Consultar días pasados es válido: la restricción de fechas pasadas del sistema legado aplica a la creación de actividades, no a la consulta.
 
 Los filtros conservan la representación legada: el sector viaja como **nombre** del sector (`DataValueField="NombreSector"` en `SAD/Actividades/default.aspx:154`) y la ubicación como código. Cambiar el sector recarga las ubicaciones disponibles para ese sector.
+
+## Calendario semanal y agenda diaria
+
+Las vistas comparten fecha, categoría, sector y ubicación. La semana corre de lunes a domingo y carga siete consultas diarias acotadas al mismo endpoint, con los mismos filtros. Se conserva `DIA` porque `SEMANA` depende de la configuración de inicio de semana de SQL Server y puede omitir actividades que cruzan el límite del domingo. La interfaz no muestra una semana parcial si una consulta falla. Cambiar filtros cancela la consulta anterior y descarta sus resultados; no cambia el contrato de la API.
 
 ## Adaptadores de datos
 
