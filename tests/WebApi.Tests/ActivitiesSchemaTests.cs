@@ -14,10 +14,10 @@ public sealed class ActivitiesSchemaTests
     [Fact]
     public void The_initial_migration_creates_the_dedicated_schema_with_integrity_constraints()
     {
-        using var provider = BuildProvider("Server=example;Database=SADActividades;Integrated Security=True");
+        using var provider = BuildProvider("Server=example;Database=Sad_Actividades;Integrated Security=True");
         using var scope = provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SadActivitiesContext>();
-        Assert.Equal("SADActividades", db.Database.GetDbConnection().Database);
+        Assert.Equal("Sad_Actividades", db.Database.GetDbConnection().Database);
         Assert.Single(db.Database.GetMigrations());
         Assert.Equal(10, db.Model.GetEntityTypes().Count());
         Assert.All(db.Model.GetEntityTypes(), entity =>
@@ -42,7 +42,7 @@ public sealed class ActivitiesSchemaTests
         using var provider = BuildProvider("Server=example;Database=Sad;Integrated Security=True");
         using var scope = provider.CreateScope();
         var error = Assert.Throws<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<SadActivitiesContext>());
-        Assert.Equal("La conexión 'SadActividades' debe apuntar a la base dedicada 'SADActividades'.", error.Message);
+        Assert.Equal("La conexión 'SadActividades' debe apuntar a la base dedicada 'Sad_Actividades'.", error.Message);
     }
 
     private static ServiceProvider BuildProvider(string connection)

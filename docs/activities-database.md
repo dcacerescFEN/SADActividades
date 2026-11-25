@@ -4,7 +4,7 @@ Las entidades viven en `src/Domain/Entities/SADActividades`. El contexto y los m
 
 ## Configuración y aplicación
 
-- Usá `ConnectionStrings:SadActividades` para el contexto `SadActivitiesContext`, con catálogo explícito `SADActividades`. No se admite el catálogo `Sad` ni se reutiliza su cadena. Guardá credenciales en secretos de usuario en desarrollo o suministralas por configuración del entorno (`ConnectionStrings__SadActividades`); no las agregues a archivos versionados.
+- Usá `ConnectionStrings:SadActividades` para el contexto `SadActivitiesContext`, con catálogo explícito `Sad_Actividades`. No se admite el catálogo `Sad` ni se reutiliza su cadena. Guardá credenciales en secretos de usuario en desarrollo o suministralas por configuración del entorno (`ConnectionStrings__SadActividades`); no las agregues a archivos versionados.
 - La API no ejecuta migraciones al iniciar. Antes de actualizar, verificá en SQL Server, con la conexión dedicada, la identidad del servidor, `DB_NAME()`, las tablas existentes y el historial de EF. En la instalación inicial se espera que el catálogo ya exista, esté vacío y no sea compartido con otra aplicación. Si no coincide, detené la aplicación de la migración.
 - Previsualizá el SQL con `dotnet ef migrations script` y los mismos selectores `--project`, `--startup-project`, `--context` y `-- --environment Development` del comando de abajo. `dotnet-ef` debe estar alineado con EF Core 10.0.15. No pases credenciales por argumentos ni habilites registro de datos sensibles.
 

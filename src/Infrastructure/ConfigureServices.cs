@@ -33,10 +33,10 @@ public static class ConfigureServices
                     throw new InvalidOperationException("La conexión 'SadActividades' no tiene un formato válido.");
                 }
 
-                if (!string.Equals(parsed.InitialCatalog, "SADActividades", StringComparison.OrdinalIgnoreCase)
+                if (!string.Equals(parsed.InitialCatalog, "Sad_Actividades", StringComparison.OrdinalIgnoreCase)
                     || string.IsNullOrWhiteSpace(parsed.DataSource)
                     || !string.IsNullOrEmpty(parsed.AttachDBFilename))
-                    throw new InvalidOperationException("La conexión 'SadActividades' debe apuntar a la base dedicada 'SADActividades'.");
+                    throw new InvalidOperationException("La conexión 'SadActividades' debe apuntar a la base dedicada 'Sad_Actividades'.");
             }
 
             options.UseSqlServer(connection, sql => sql.CommandTimeout(30));
