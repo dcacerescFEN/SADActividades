@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Propuestas de interfaz · SADActividades</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="gallery">
+  <header class="top"><a class="brand" href="index.html"><img src="fen.svg" alt="FEN Universidad de Chile"><span>SAD<strong>Actividades</strong></span></a><span class="top-end">Prototipos de interfaz</span></header>
+  <main class="gallery-main">
+    <section class="gallery-heading">
+      <p class="eyebrow">Migración del módulo de Actividades</p>
+      <h1>Tres propuestas para<br>gestionar actividades</h1>
+      <p>Explora el mismo flujo administrativo desde tres pantallas de inicio. Cada propuesta usa datos ficticios y funciona de forma independiente.</p>
+    </section>
+    <section class="concept-grid" aria-label="Propuestas">
+      <article class="concept">
+        <div class="mini mini-agenda" aria-hidden="true"><i></i><div><b></b><span></span><span></span><span></span></div><aside><b></b><span></span><span></span></aside></div>
+        <div class="concept-body"><h2>Agenda diaria</h2><p>Consulta el orden del día, abre el detalle y encuentra salas disponibles sin perder de vista la jornada.</p><a class="btn btn-create" href="agenda.html">Abrir agenda diaria</a></div>
+      </article>
+      <article class="concept">
+        <div class="mini mini-week" aria-hidden="true"><i></i><div><b></b><span></span><span></span><span></span><span></span><span></span></div></div>
+        <div class="concept-body"><h2>Planificación semanal</h2><p>Compara la carga entre días, elige una jornada alternativa y revisa el impacto de la reprogramación.</p><a class="btn btn-create" href="semana.html">Abrir planificación semanal</a></div>
+      </article>
+      <article class="concept">
+        <div class="mini mini-desk" aria-hidden="true"><i></i><div><b></b><span></span><span></span><span></span><span></span></div></div>
+        <div class="concept-body"><h2>Mesa de gestión</h2><p>Resuelve pendientes y opera sobre varias filas con búsqueda, filtros y acciones de selección.</p><a class="btn btn-create" href="gestion.html">Abrir mesa de gestión</a></div>
+      </article>
+    </section>
+    <section class="gallery-test"><div><p class="eyebrow">Caso de prueba compartido</p><h2>Reprograma una jornada</h2><p>En cualquiera de las propuestas, abre <strong>Reprogramar día</strong> y elige el 24 de noviembre de 2026. Cálculo I tiene un choque de sala. Selecciona una alternativa o excluye esa fila antes de confirmar.</p></div><a class="btn btn-clear" href="agenda.html#reprogramar">Probar reprogramación</a></section>
+    <section class="gallery-test"><div><p class="eyebrow">Prueba de carga</p><h2>Una jornada de 248 actividades</h2><p>La muestra de <code>results.json</code> conserva horarios y ocupación con nombres ficticios. Puedes cargar otro archivo desde <strong>Datos de prueba</strong> dentro de cada propuesta.</p></div><div class="actions"><a class="btn btn-clear" href="agenda.html#carga">Agenda con carga</a><a class="btn btn-clear" href="semana.html#carga">Semana con carga</a><a class="btn btn-clear" href="gestion.html#carga">Mesa con carga</a></div></section>
+  </main>
+  <footer class="gallery-footer">SADActividades · Los cambios de prueba se reinician al recargar cada propuesta.</footer>
+</body>
+</html>
