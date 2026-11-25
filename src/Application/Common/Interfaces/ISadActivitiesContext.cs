@@ -1,5 +1,6 @@
 using Domain.Entities.SADActividades;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Application.Common.Interfaces;
 
@@ -19,4 +20,10 @@ public interface ISadActivitiesContext
     DbSet<ActivityAudit> ActivityAudits { get; }
     DbSet<LegacyActivityMap> LegacyActivityMaps { get; }
     DbSet<NotificationOutboxEntry> NotificationOutbox { get; }
+
+    /// <summary>Persiste los cambios pendientes del contexto.</summary>
+    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Abre una transacción explícita para una operación de escritura.</summary>
+    Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default);
 }

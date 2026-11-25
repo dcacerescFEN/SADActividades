@@ -1,6 +1,7 @@
 using Application.Common.Interfaces;
 using Domain.Entities.SADActividades;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Infrastructure.Data;
 
@@ -18,6 +19,10 @@ public sealed class SadActivitiesContext(DbContextOptions<SadActivitiesContext> 
     public DbSet<ActivityAudit> ActivityAudits => Set<ActivityAudit>();
     public DbSet<LegacyActivityMap> LegacyActivityMaps => Set<LegacyActivityMap>();
     public DbSet<NotificationOutboxEntry> NotificationOutbox => Set<NotificationOutboxEntry>();
+
+    /// <summary>Abre una transacción sobre la misma conexión del contexto.</summary>
+    public Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default) =>
+        Database.BeginTransactionAsync(cancellationToken);
 
     protected override void OnModelCreating(ModelBuilder model)
     {

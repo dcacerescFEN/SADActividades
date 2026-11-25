@@ -64,7 +64,8 @@ public sealed class ActivityTestFactory : WebApplicationFactory<Program>
                 [client] = new { roles = roles.ToString().Split(',', StringSplitOptions.RemoveEmptyEntries)
                     .Select(ToKeycloakRole).ToArray() },
             });
-            var identity = new ClaimsIdentity([new Claim("resource_access", access, JsonClaimValueTypes.Json)], "Test");
+            var identity = new ClaimsIdentity([new Claim("resource_access", access, JsonClaimValueTypes.Json),
+                new Claim("preferred_username", "usuario-prueba")], "Test");
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), "Test")));
         }
 

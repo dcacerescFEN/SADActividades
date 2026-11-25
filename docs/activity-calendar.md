@@ -55,6 +55,12 @@ Solo en `Development` y con `Activities__EnableDedicatedReads=true`, se habilita
 
 El listado acepta `date`, `category`, `sector` y `location`. En el catálogo dedicado, sector es el código de la sala. Si se seleccionan sector y ubicación, ambos deben corresponder a la misma sala asignada. Las filas sin clasificación aparecen en **Todas**, pero no se presentan como docentes ni como no docentes. El identificador `id` es una cadena decimal de ocurrencia y `legacyFolio` es solo una referencia al sistema anterior. Las pantallas existentes siguen usando las rutas legadas hasta su integración explícita en la etapa 3.
 
+## Alta de ensayo
+
+Solo en `Development` y con `Activities__EnableDedicatedReads=true` y `Activities__EnableDedicatedWrites=true` se habilitan `POST /api/activities/dedicated/teaching` y `POST /api/activities/dedicated/non-teaching`. Cada ruta fija la categoría y exige su permiso (`ACTIVITY_CREATE_TEACHING_ACTIVITY` o `ACTIVITY_CREATE_NON_TEACHING_ACTIVITY`) además del acceso al módulo; el cuerpo no puede declarar la categoría. Las lecturas legadas y sus permisos no cambian.
+
+Reglas del alta: tipo y título obligatorios y acotados; fecha y hora válidas con fin posterior al inicio; una actividad docente exige período, curso y sección existentes y activos, y una no docente los rechaza. La actividad, su ocurrencia única y la auditoría se confirman en una transacción. El actor proviene de la sesión autenticada, nunca del cuerpo. El alta no asigna salas ni profesores: una actividad docente queda pendiente de profesores verificados. Entrada inválida responde `400` sin leer datos; curso inexistente `400`; sin permiso o categoría incorrecta `403`; fallo de almacenamiento `503` sanitizado; éxito `201` con el detalle creado.
+
 ## Adaptadores de datos
 
 - Los procedimientos se invocan mediante wrappers tipados sobre `ISadContextProcedures`; cada llamada usa parámetros, no SQL concatenado.
