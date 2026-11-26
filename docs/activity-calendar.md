@@ -55,11 +55,21 @@ Solo en `Development` y con `Activities__EnableDedicatedReads=true`, se habilita
 
 El listado acepta `date`, `category`, `sector` y `location`. En el catálogo dedicado, sector es el código de la sala. Si se seleccionan sector y ubicación, ambos deben corresponder a la misma sala asignada. Las filas sin clasificación aparecen en **Todas**, pero no se presentan como docentes ni como no docentes. El identificador `id` es una cadena decimal de ocurrencia y `legacyFolio` es solo una referencia al sistema anterior. Las pantallas existentes siguen usando las rutas legadas hasta su integración explícita en la etapa 3.
 
+Solo el detalle por ocurrencia publica `activityRowVersion` y `occurrenceRowVersion`: el base64 de las versiones de fila de ocho bytes de la actividad y de la ocurrencia, que son las que la edición exige devolver. El listado diario no incluye ninguna de las dos claves.
+
 ## Alta de ensayo
 
 Solo en `Development` y con `Activities__EnableDedicatedReads=true` y `Activities__EnableDedicatedWrites=true` se habilitan `POST /api/activities/dedicated/teaching` y `POST /api/activities/dedicated/non-teaching`. Cada ruta fija la categoría y exige su permiso (`ACTIVITY_CREATE_TEACHING_ACTIVITY` o `ACTIVITY_CREATE_NON_TEACHING_ACTIVITY`) además del acceso al módulo; el cuerpo no puede declarar la categoría. Las lecturas legadas y sus permisos no cambian.
 
 Reglas del alta: tipo y título obligatorios y acotados; fecha y hora válidas con fin posterior al inicio; una actividad docente exige período, curso y sección existentes y activos, y una no docente los rechaza. La actividad, su ocurrencia única y la auditoría se confirman en una transacción. El actor proviene de la sesión autenticada, nunca del cuerpo. El alta no asigna salas ni profesores: una actividad docente queda pendiente de profesores verificados. Entrada inválida responde `400` sin leer datos; curso inexistente `400`; sin permiso o categoría incorrecta `403`; fallo de almacenamiento `503` sanitizado; éxito `201` con el detalle creado.
+
+## Edición de ensayo
+
+Con los mismos dos interruptores se habilitan `PUT /api/activities/dedicated/teaching/occurrences/{id}` y `PUT /api/activities/dedicated/non-teaching/occurrences/{id}`. Cada ruta exige el acceso al módulo y su permiso de edición (`ACTIVITY_EDIT_TEACHING_ACTIVITY` o `ACTIVITY_EDIT_NON_TEACHING_ACTIVITY`); el cuerpo no puede declarar la categoría.
+
+La categoría persistida decide primero: si no coincide con la ruta, o si la fila todavía no está clasificada, la edición responde `403` y no se escribe nada. Después de la categoría, la versión se comprueba antes que el curso, de modo que una lectura obsoleta responde `409` aunque además se envíe un curso desconocido o distinto. La edición solo modifica título, descripción, publicación, fecha y horas; el tipo, el curso, las salas y los profesores permanecen intactos. Una actividad docente exige que el período, curso y sección enviados coincidan con el `CourseSection` persistido: una referencia distinta, aunque corresponda a un curso existente y activo, responde `400` sin escribir. Si el curso persistido dejó de estar activo, la edición también responde `400`. Una actividad no docente rechaza cualquier referencia de curso antes de leer datos. La actividad, la ocurrencia y una única auditoría (`edicion`) se confirman en una transacción.
+
+Concurrencia: el cliente envía `activityRowVersion` y `occurrenceRowVersion` en base64 de ocho bytes, tomados de la última lectura del detalle. Si alguna de las dos versiones difiere de la almacenada, o si la fila cambia entre la lectura y la escritura, la edición responde `409` sin escribir; el detalle actualizado que devuelve un `200` trae las versiones nuevas para la edición siguiente. Una fecha u hora inválida, una descripción de más de 1000 caracteres o una versión mal formada responden `400` sin leer datos; curso desconocido o distinto `400`; ocurrencia inexistente o eliminada `404`; fallo de almacenamiento `503` sanitizado; éxito `200` con el envelope compartido y el detalle actualizado.
 
 ## Adaptadores de datos
 

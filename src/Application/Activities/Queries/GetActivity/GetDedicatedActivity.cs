@@ -1,4 +1,3 @@
-using Application.Activities.Queries.GetActivities;
 using Application.Common.Interfaces;
 using Application.Common.Models;
 using Microsoft.EntityFrameworkCore;
@@ -18,8 +17,6 @@ public sealed class GetDedicatedActivityHandler(ISadActivitiesContext db, IApiRe
         var occurrences = db.ActivityOccurrences.AsNoTracking()
             .Where(x => x.Id == request.OccurrenceId && x.DeletedAt == null);
         var row = (await DedicatedActivityProjection.LoadAsync(db, occurrences, cancellationToken)).SingleOrDefault();
-        return responses.Success<DedicatedActivityDetailDTO?>(row is null
-            ? null
-            : new(GetDedicatedActivitiesHandler.Row(row), row.Activity.Description, row.Course?.Period));
+        return responses.Success<DedicatedActivityDetailDTO?>(row is null ? null : DedicatedActivityDetailDTO.From(row));
     }
 }

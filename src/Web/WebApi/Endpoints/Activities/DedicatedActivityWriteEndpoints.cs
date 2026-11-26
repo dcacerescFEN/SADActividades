@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using Application.Activities.Commands.CreateActivity;
+using Application.Activities.Commands.UpdateActivity;
 using Application.Activities.Queries.GetActivities;
 using Application.Activities.Queries.GetActivity;
 using Application.Activities.Queries.GetActivityCatalogs;
@@ -23,6 +24,8 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
         // Cada ruta fija la categoría y su permiso: el cuerpo nunca decide la clasificación.
         MapCreate(app, "teaching", Permission.CREATE_TEACHING_ACTIVITY, true);
         MapCreate(app, "non-teaching", Permission.CREATE_NON_TEACHING_ACTIVITY, false);
+        MapUpdate(app, "teaching", Permission.EDIT_TEACHING_ACTIVITY, true);
+        MapUpdate(app, "non-teaching", Permission.EDIT_NON_TEACHING_ACTIVITY, false);
     }
 
     private static void MapCreate(IEndpointRouteBuilder app, string segment, string permission, bool isTeaching)
@@ -60,6 +63,80 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
           .WithTags("Actividades (ensayo)");
     }
 
+    private static void MapUpdate(IEndpointRouteBuilder app, string segment, string permission, bool isTeaching)
+    {
+        app.MapPut("/api/activities/dedicated/" + segment + "/occurrences/{id:long}", async (long id,
+            UpdateActivityPayload? payload, ClaimsPrincipal user, IRequestDispatcher dispatcher, CancellationToken ct) =>
+        {
+            if (payload is null || id <= 0)
+                return Results.BadRequest(new { title = "La edición enviada no es válida." });
+            var actor = user.Identity?.Name ?? user.FindFirst("preferred_username")?.Value ?? user.FindFirst("sub")?.Value;
+            if (string.IsNullOrWhiteSpace(actor) || actor.Length > 256)
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden,
+                    title: "La sesión no permite identificar al usuario que edita la actividad.");
+            var problem = ValidateUpdate(payload, isTeaching);
+            if (problem is not null) return Results.BadRequest(new { title = problem });
+            if (!DateOnly.TryParseExact(payload.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+                || !TimeOnly.TryParseExact(payload.Start, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
+                || !TimeOnly.TryParseExact(payload.End, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end)
+                || end <= start)
+                return Results.BadRequest(new { title = "La fecha u horario de la actividad no son válidos." });
+            if (!RowVersion(payload.ActivityRowVersion, out var activityVersion)
+                || !RowVersion(payload.OccurrenceRowVersion, out var occurrenceVersion))
+                return Results.BadRequest(new { title = "La versión de la actividad enviada no es válida." });
+            try
+            {
+                var result = await dispatcher.Send(new UpdateActivity(id, isTeaching, payload.Title!.Trim(),
+                    string.IsNullOrWhiteSpace(payload.Description) ? null : payload.Description.Trim(), payload.Published,
+                    date, start, end, Key(payload.Period), Key(payload.CourseCode), Key(payload.SectionCode),
+                    activityVersion, occurrenceVersion, actor), ct);
+                // El cuerpo conserva el envelope compartido, igual que las consultas y el alta.
+                return result.Data!.Outcome switch
+                {
+                    UpdateActivityOutcome.Updated => Results.Ok(result),
+                    UpdateActivityOutcome.NotFound => Results.NotFound(),
+                    UpdateActivityOutcome.CategoryMismatch => Results.Problem(statusCode: StatusCodes.Status403Forbidden,
+                        title: "La categoría persistida de la actividad no corresponde a la ruta solicitada."),
+                    UpdateActivityOutcome.CourseMismatch => Results.BadRequest(new { title = "El curso y la sección enviados no coinciden con el curso persistido de la actividad." }),
+                    UpdateActivityOutcome.CourseUnavailable => Results.BadRequest(new { title = "El curso y la sección indicados no están disponibles." }),
+                    UpdateActivityOutcome.StaleVersion => Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                        title: "La actividad cambió desde su lectura; vuelva a cargarla antes de editarla."),
+                    _ => Results.BadRequest(new { title = "La edición de la actividad no es válida." }),
+                };
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "La edición de actividades no está disponible."); }
+        }).RequireAuthorization(Permission.ACTIVITY_ACCESS, permission)
+          .WithTags("Actividades (ensayo)");
+    }
+
+    private static string? ValidateUpdate(UpdateActivityPayload payload, bool isTeaching)
+    {
+        if (string.IsNullOrWhiteSpace(payload.Title) || payload.Title.Trim().Length > 200) return "El título de la actividad no es válido.";
+        if (payload.Description?.Length > 1000) return "La descripción supera el largo permitido.";
+        var hasCourse = !string.IsNullOrWhiteSpace(payload.Period) || !string.IsNullOrWhiteSpace(payload.CourseCode)
+            || !string.IsNullOrWhiteSpace(payload.SectionCode);
+        if (!isTeaching && hasCourse) return "Una actividad no docente no admite curso ni sección.";
+        if (isTeaching && (string.IsNullOrWhiteSpace(payload.Period) || string.IsNullOrWhiteSpace(payload.CourseCode)
+            || string.IsNullOrWhiteSpace(payload.SectionCode)))
+            return "Una actividad docente requiere período, curso y sección.";
+        if (Key(payload.Period) is { Length: > 20 } || Key(payload.CourseCode) is { Length: > 30 }
+            || Key(payload.SectionCode) is { Length: > 2 }) return "La referencia de curso no es válida.";
+        return null;
+    }
+
+    /// <summary>Decodifica una versión de fila enviada en base64; debe corresponder a exactamente ocho bytes.</summary>
+    private static bool RowVersion(string? value, out byte[] version)
+    {
+        version = [];
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var buffer = new byte[8];
+        if (!Convert.TryFromBase64String(value, buffer, out var written) || written != 8) return false;
+        version = buffer;
+        return true;
+    }
+
     private static string? Validate(CreateActivityPayload payload, bool isTeaching)
     {
         if (string.IsNullOrWhiteSpace(payload.Type) || payload.Type.Trim().Length > 30) return "El tipo de actividad no es válido.";
@@ -80,4 +157,9 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
 
     internal sealed record CreateActivityPayload(string? Type, string? Title, string? Description, string? Date,
         string? Start, string? End, bool Published, string? Period, string? CourseCode, string? SectionCode);
+
+    // El tipo no forma parte del cuerpo editable: permanece inmutable en la actividad almacenada.
+    internal sealed record UpdateActivityPayload(string? Title, string? Description, bool Published, string? Date,
+        string? Start, string? End, string? Period, string? CourseCode, string? SectionCode,
+        string? ActivityRowVersion, string? OccurrenceRowVersion);
 }
