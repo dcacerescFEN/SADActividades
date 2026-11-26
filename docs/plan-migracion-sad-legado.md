@@ -31,6 +31,8 @@
 
 **Salida:** un operador autorizado puede consultar, crear o editar y volver a ver la actividad. Datos inválidos, falta de permiso y ediciones desactualizadas no dejan cambios parciales.
 
+**Etapa cerrada (entorno de pruebas).** La pantalla de Actividades elige el origen una sola vez, edita desde el detalle con sus dos versiones y refresca la fecha afectada. Servidor: 160 pruebas .NET con LocalDB; cliente: 107 pruebas Angular y build correcto. Pendiente: verificación en navegador contra la API viva y Keycloak real, catálogo de cursos para los selectores, y el `NotificationService` institucional.
+
 ### Etapa 4 — Operaciones restantes del legado
 
 - Incorporar búsqueda y ordenamiento, recurrencia, suspensión/reactivación, baja lógica individual y disponibilidad/asignación de salas.
