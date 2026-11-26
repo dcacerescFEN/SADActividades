@@ -2,7 +2,8 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 
 /** Acción de fila: siempre declarada con etiqueta y tooltip, igual que la tabla de referencia. */
 export interface TableAction {
-  icon?: string;
+  /** Icono Bootstrap fijo o resuelto por fila, para acciones que cambian de ícono con el estado. */
+  icon?: string | ((row: object) => string);
   label: string | ((row: object) => string);
   actionKey: string;
   cssClass?: string;
@@ -53,8 +54,8 @@ export interface TableColumn {
                         [attr.title]="actionText(column.action, row)"
                         [attr.aria-label]="actionText(column.action, row)"
                         (click)="runAction(row, column.action, $event)">
-                        @if (column.action.icon) {
-                          <i class="bi" [class]="'bi ' + column.action.icon" aria-hidden="true"></i>
+                        @if (actionIcon(column.action, row)) {
+                          <i class="bi" [class]="'bi ' + actionIcon(column.action, row)" aria-hidden="true"></i>
                         }
                         @if (!column.action.iconOnly) {
                           {{ actionText(column.action, row) }}
@@ -66,8 +67,8 @@ export interface TableColumn {
                           [attr.title]="actionText(action, row)"
                           [attr.aria-label]="actionText(action, row)"
                           (click)="runAction(row, action, $event)">
-                          @if (action.icon) {
-                            <i class="bi" [class]="'bi ' + action.icon" aria-hidden="true"></i>
+                          @if (actionIcon(action, row)) {
+                            <i class="bi" [class]="'bi ' + actionIcon(action, row)" aria-hidden="true"></i>
                           }
                           @if (!action.iconOnly) {
                             {{ actionText(action, row) }}
@@ -88,8 +89,8 @@ export interface TableColumn {
                         [attr.title]="actionText(action, row)"
                         [attr.aria-label]="actionText(action, row)"
                         (click)="runAction(row, action, $event)">
-                        @if (action.icon) {
-                          <i class="bi" [class]="'bi ' + action.icon" aria-hidden="true"></i>
+                        @if (actionIcon(action, row)) {
+                          <i class="bi" [class]="'bi ' + actionIcon(action, row)" aria-hidden="true"></i>
                         }
                         @if (!action.iconOnly) {
                           {{ actionText(action, row) }}
@@ -146,6 +147,11 @@ export class Table {
   protected actionText(action: TableAction, row: object): string {
     if (action.ariaLabel) return action.ariaLabel(row);
     return typeof action.label === 'function' ? action.label(row) : action.label;
+  }
+
+  /** Icono de la acción en la fila: un ícono fijo o el que resuelve la propia acción. */
+  protected actionIcon(action: TableAction, row: object): string {
+    return typeof action.icon === 'function' ? action.icon(row) : action.icon ?? '';
   }
 
   protected buttonClass(action: TableAction): string {

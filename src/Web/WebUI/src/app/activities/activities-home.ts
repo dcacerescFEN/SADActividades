@@ -73,6 +73,19 @@ interface CreateActivityResult {
   occurrenceIds?: string[] | null;
 }
 
+/** Resultado del cambio de suspensión; `Unchanged` no escribe ni audita. */
+interface ChangeSuspensionResult {
+  outcome: string;
+  activity: DedicatedActivityDetail | null;
+}
+
+/** Confirmación pendiente del cambio de suspensión de una ocurrencia concreta. */
+interface SuspensionPrompt {
+  id: string; title: string; date: string | null; suspended: boolean;
+  /** Categoría persistida leída en el detalle: decide la ruta y no viaja en el cuerpo. */
+  category: string;
+}
+
 /** Panel de detalle común a los dos orígenes. */
 interface DetailPanel {
   id: string; title: string; description: string; type: string; courseCode: string; section: string;
@@ -167,6 +180,16 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
         <button type="button" class="btn btn-create" data-action="create" (click)="openCreateForm()"><i class="bi bi-plus-circle me-1" aria-hidden="true"></i>Nueva actividad</button>
       </div>
     }
+    @if (suspensionPrompt(); as prompt) {
+      <section class="form-section" role="dialog" aria-modal="true" aria-labelledby="suspension-heading" data-suspension-dialog>
+        <h2 id="suspension-heading" class="section-title">{{ prompt.suspended ? 'Suspender ocurrencia' : 'Reactivar ocurrencia' }}</h2>
+        <p>{{ prompt.suspended ? 'Se va a suspender' : 'Se va a reactivar' }} «{{ prompt.title }}» del {{ prompt.date || '—' }}. Solo cambia esa ocurrencia: el resto de la serie y la actividad no se modifican.</p>
+        <div class="d-flex justify-content-end gap-2">
+          <button type="button" class="btn btn-clear" data-action="cancel-suspension" (click)="cancelSuspension()"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Cancelar</button>
+          <button type="button" class="btn btn-save" data-action="confirm-suspension" [disabled]="savingSuspension()" (click)="submitSuspension()"><i class="bi bi-save me-1" aria-hidden="true"></i>{{ prompt.suspended ? 'Suspender' : 'Reactivar' }}</button>
+        </div>
+      </section>
+    }
     @if (formMode() !== 'closed') {
       <section class="form-section" aria-labelledby="activity-form-heading">
         <h2 id="activity-form-heading" class="section-title">{{ formMode() === 'edit' ? 'Editar actividad' : 'Nueva actividad' }}</h2>
@@ -227,6 +250,7 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
     }
     @if (loading()) { <p role="status">Cargando actividades…</p> }
     @if (error()) { <div role="alert" class="alert">{{ error() }}</div> }
+    @if (notice()) { <div role="status" class="alert alert-info" data-suspension-notice>{{ notice() }}</div> }
     @if (view() === 'week' && days().length) {
       <section class="form-section" aria-labelledby="week-heading">
         <h2 id="week-heading" class="section-title">Actividades de la semana</h2>
@@ -336,7 +360,7 @@ export class ActivitiesHome {
     // La edición existe solo en el origen dedicado y solo para filas con clasificación
     // verificada: SIN_CLASIFICAR no está autorizada por ninguna ruta.
     if (this.source() !== 'dedicated') return columns;
-    return [...columns, {
+    const editable: TableColumn[] = [...columns, {
       key: 'edit',
       name: 'Editar',
       action: {
@@ -345,6 +369,21 @@ export class ActivitiesHome {
         actionKey: 'edit',
         iconOnly: true,
         ariaLabel: row => `Editar ${(row as ActivityRow).title}`,
+      } satisfies TableAction,
+      actionVisible: row => hasVerifiedClassification((row as ActivityRow).category),
+    }];
+    // La suspensión escribe: no se ofrece mientras la ruta de escritura no esté habilitada.
+    if (this.writeCapability() !== 'available') return editable;
+    return [...editable, {
+      key: 'suspension',
+      name: 'Suspensión',
+      action: {
+        // El ícono y el texto siguen el estado vigente de la ocurrencia.
+        icon: row => ((row as ActivityRow).suspended ? 'bi-play-circle' : 'bi-pause-circle'),
+        label: row => ((row as ActivityRow).suspended ? 'Reactivar' : 'Suspender'),
+        actionKey: 'suspension',
+        iconOnly: true,
+        ariaLabel: row => `${(row as ActivityRow).suspended ? 'Reactivar' : 'Suspender'} ${(row as ActivityRow).title}`,
       } satisfies TableAction,
       actionVisible: row => hasVerifiedClassification((row as ActivityRow).category),
     }];
@@ -414,6 +453,12 @@ export class ActivitiesHome {
   protected readonly saving = signal(false);
   private readonly editTarget = signal<string>('');
   private readonly rowVersions = signal<RowVersions>({ activity: '', occurrence: '' });
+  // Confirmación pendiente del cambio de suspensión y versiones de la ocurrencia elegida.
+  protected readonly suspensionPrompt = signal<SuspensionPrompt | null>(null);
+  protected readonly savingSuspension = signal(false);
+  // Aviso del cambio de suspensión, por ejemplo cuando repetir el estado no escribió nada.
+  protected readonly notice = signal('');
+  private readonly suspensionVersions = signal<RowVersions>({ activity: '', occurrence: '' });
   private listRequest?: Subscription;
   private listVersion = 0;
   private detailVersion = 0;
@@ -501,6 +546,7 @@ export class ActivitiesHome {
     if (event.id === null || event.id === undefined) return;
     if (event.actionKey === 'detail') { this.openDetail(event.id); return; }
     if (event.actionKey === 'edit' && this.source() === 'dedicated') void this.openEditForm(String(event.id));
+    if (event.actionKey === 'suspension') void this.openSuspensionPrompt(event.id);
   }
 
   /** Delega la lectura del detalle según el origen elegido; nunca lo cambia. */
@@ -597,6 +643,10 @@ export class ActivitiesHome {
     this.days.set([]);
     this.detail.set(null);
     this.error.set('');
+    // Cambiar los filtros descarta la confirmación pendiente y sus versiones.
+    this.closeSuspension();
+    this.suspensionVersions.set({ activity: '', occurrence: '' });
+    this.notice.set('');
     this.resetBrowse();
   }
 
@@ -817,6 +867,106 @@ export class ActivitiesHome {
   }
 
   /**
+   * Abre la confirmación del cambio de suspensión de una ocurrencia. La acción solo aplica al
+   * origen dedicado, con escrituras habilitadas y con una clasificación persistida verificada.
+   * La confirmación se respalda con el detalle de la ocurrencia: su categoría elige la ruta y
+   * sus versiones son las que el cambio exige devolver.
+   */
+  protected async openSuspensionPrompt(id: string | number): Promise<void> {
+    if (this.source() !== 'dedicated' || this.writeCapability() !== 'available') return;
+    const version = ++this.detailVersion;
+    let detail: DedicatedActivityDetail | null;
+    try {
+      detail = await this.fetchDedicatedDetail(String(id));
+    } catch {
+      if (version === this.detailVersion) this.error.set('No fue posible cargar el detalle de la actividad.');
+      return;
+    }
+    // Una lectura que llega tarde no abre la confirmación sobre un estado ya descartado.
+    if (version !== this.detailVersion || detail === null) return;
+
+    const row = detail.activity;
+    if (!hasVerifiedClassification(row.category)) {
+      // La fila no está clasificada: no es una falta de permisos del operador.
+      this.error.set(
+        'La actividad no tiene una clasificación verificada, por lo que no puede cambiar su suspensión.');
+      return;
+    }
+    this.error.set('');
+    this.notice.set('');
+    this.savingSuspension.set(false);
+    this.suspensionVersions.set({
+      activity: detail.activityRowVersion ?? '', occurrence: detail.occurrenceRowVersion ?? '',
+    });
+    this.suspensionPrompt.set({
+      id: String(row.id), title: row.title, date: row.date, suspended: !row.suspended,
+      category: row.category,
+    });
+  }
+
+  /** Cierra la confirmación sin enviar nada: la selección no se reutiliza después del diálogo. */
+  protected cancelSuspension(): void {
+    this.closeSuspension();
+    this.suspensionVersions.set({ activity: '', occurrence: '' });
+  }
+
+  /**
+   * Confirma el cambio con las versiones de la ocurrencia leídas para la confirmación. El
+   * cuerpo lleva solo la bandera pedida: la categoría ya eligió la ruta y nunca se envía.
+   */
+  protected async submitSuspension(): Promise<void> {
+    const prompt = this.suspensionPrompt();
+    if (!prompt || this.savingSuspension()) return;
+    const versions = this.suspensionVersions();
+    this.savingSuspension.set(true);
+    this.error.set('');
+    this.notice.set('');
+    const segment = prompt.category === 'DOCENCIA' ? 'teaching' : 'non-teaching';
+    try {
+      const response = await firstValueFrom(this.http.post<ApiResponse<ChangeSuspensionResult>>(
+        `${DEDICATED}/${segment}/occurrences/${prompt.id}/suspension`, {
+          suspended: prompt.suspended, activityRowVersion: versions.activity,
+          occurrenceRowVersion: versions.occurrence,
+        }));
+      this.closeSuspension();
+      // Repetir el estado vigente no escribe ni audita: se informa en lugar de culpar al operador.
+      if (response.data?.outcome === 'Unchanged') {
+        this.notice.set('La actividad ya estaba en ese estado; no se registró ningún cambio.');
+      }
+      await this.refreshSuspended(prompt.id, prompt.date);
+    } catch (error) {
+      this.closeSuspension();
+      // Una versión rechazada no se conserva: el cambio siguiente vuelve a leer el detalle.
+      this.suspensionVersions.set({ activity: '', occurrence: '' });
+      this.error.set(this.suspensionMessage(error));
+    }
+  }
+
+  /** Cierra la confirmación pendiente y habilita de nuevo la acción. */
+  private closeSuspension(): void {
+    this.suspensionPrompt.set(null);
+    this.savingSuspension.set(false);
+  }
+
+  /**
+   * Después de un cambio confirmado se refresca la fecha afectada —una consulta por fecha,
+   * sin repetir ninguna— y se relee el detalle para conservar las versiones nuevas, de modo que
+   * el cambio siguiente, reactivar o volver a suspender, no dependa de una lectura anterior.
+   */
+  private async refreshSuspended(id: string, date: string | null): Promise<void> {
+    await this.refreshDays(isoDate(date));
+    try {
+      const detail = await this.fetchDedicatedDetail(id);
+      if (!detail) return;
+      this.suspensionVersions.set({
+        activity: detail.activityRowVersion ?? '', occurrence: detail.occurrenceRowVersion ?? '',
+      });
+    } catch {
+      // La lista ya se refrescó: un detalle que no llega no revierte el cambio confirmado.
+    }
+  }
+
+  /**
    * Cuerpo del alta: la categoría la fija la ruta y nunca se envía. El límite solo viaja
    * cuando el operador lo completó; sin él el cuerpo es idéntico al alta individual.
    */
@@ -843,6 +993,18 @@ export class ActivitiesHome {
       sectionCode: teaching ? nullable(raw.section) : null,
       activityRowVersion: versions.activity, occurrenceRowVersion: versions.occurrence,
     };
+  }
+
+  /** Mensaje sanitizado del cambio de suspensión: nunca repite detalles internos del servidor. */
+  private suspensionMessage(error: unknown): string {
+    const status = error instanceof HttpErrorResponse ? error.status : 0;
+    switch (status) {
+      case 400: return 'La solicitud de suspensión no es válida. Volvé a cargar la actividad e intentá nuevamente.';
+      case 403: return 'No tienes permiso para cambiar la suspensión de actividades de esta categoría.';
+      case 404: return 'La actividad ya no existe o fue eliminada.';
+      case 409: return 'La actividad cambió desde que la abriste. Volvé a cargarla antes de cambiar la suspensión.';
+      default: return 'No fue posible cambiar la suspensión de la actividad. Intentá nuevamente más tarde.';
+    }
   }
 
   /** Mensaje sanitizado del guardado: nunca repite detalles internos del servidor. */

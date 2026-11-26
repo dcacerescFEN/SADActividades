@@ -87,6 +87,29 @@ describe('tabla compartida', () => {
     expect(root.querySelectorAll('tbody tr')).toHaveLength(1);
   });
 
+  it('resuelve el ícono de la acción según la fila sin cambiar las acciones de ícono fijo', () => {
+    const fixture = create();
+    // La misma acción muestra un ícono distinto por fila; el ícono fijo sigue igual.
+    fixture.componentInstance.columns.set([{
+      key: 'suspension',
+      name: 'Suspensión',
+      action: {
+        icon: row => ((row as unknown as Row).published ? 'bi-pause-circle' : 'bi-play-circle'),
+        label: row => ((row as unknown as Row).published ? 'Suspender' : 'Reactivar'),
+        actionKey: 'suspension',
+        iconOnly: true,
+      },
+    }, ...columns.filter(column => column.action)]);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const bodyRows = [...root.querySelectorAll('tbody tr')];
+
+    expect(bodyRows[0].querySelector('i')?.className).toContain('bi-pause-circle');
+    expect(bodyRows[0].querySelector('button')?.getAttribute('title')).toBe('Suspender');
+    expect(bodyRows[1].querySelector('i')?.className).toContain('bi-play-circle');
+    expect(bodyRows[1].querySelectorAll('td')[1].querySelector('i')?.className).toContain('bi-info-circle');
+  });
+
   it('emite el identificador de la fila elegida al hacer clic o activar con Enter', () => {
     const fixture = create();
     const root: HTMLElement = fixture.nativeElement;
