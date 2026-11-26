@@ -43,7 +43,7 @@
 | 4.1 | Búsqueda y ordenamiento en pantalla | Cerrada · `997f8ff` |
 | 4.2 | Recurrencia semanal con límite, desde el alta y con una sola transacción | Cerrada · `249bf03`, `3c8f90d` |
 | 4.3 | Suspensión y reactivación por ocurrencia, con permiso propio y auditoría | Cerrada · `6284a1b` |
-| 4.4 | Baja lógica individual, exclusión en listados y auditoría | Pendiente |
+| 4.4 | Baja lógica individual, exclusión en listados y auditoría | Cerrada · `33e2afe` |
 | 4.5 | Disponibilidad y asignación de salas | Bloqueada hasta definir la autoridad de ocupación |
 
 **Decisión de alcance:** el alta genera la serie; la edición, la suspensión y la baja actúan sobre una sola ocurrencia. Es lo que hace el legado, donde la edición devuelve el folio solicitado sin tocar sus repeticiones, y evita operaciones masivas sin confirmación.

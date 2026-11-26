@@ -86,6 +86,16 @@ interface SuspensionPrompt {
   category: string;
 }
 
+/**
+ * Confirmación pendiente de la baja lógica de una ocurrencia concreta: la identidad y la
+ * categoría se capturan al abrir el diálogo y nunca se releen al confirmar.
+ */
+interface DeletionPrompt {
+  id: string; title: string; date: string | null; start: string | null; end: string | null;
+  /** Categoría persistida leída en el detalle: elige el segmento de la ruta de baja. */
+  category: string;
+}
+
 /** Panel de detalle común a los dos orígenes. */
 interface DetailPanel {
   id: string; title: string; description: string; type: string; courseCode: string; section: string;
@@ -187,6 +197,17 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
         <div class="d-flex justify-content-end gap-2">
           <button type="button" class="btn btn-clear" data-action="cancel-suspension" (click)="cancelSuspension()"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Cancelar</button>
           <button type="button" class="btn btn-save" data-action="confirm-suspension" [disabled]="savingSuspension()" (click)="submitSuspension()"><i class="bi bi-save me-1" aria-hidden="true"></i>{{ prompt.suspended ? 'Suspender' : 'Reactivar' }}</button>
+        </div>
+      </section>
+    }
+    @if (deletionPrompt(); as prompt) {
+      <section class="form-section" role="dialog" aria-modal="true" aria-labelledby="deletion-heading" data-deletion-dialog>
+        <h2 id="deletion-heading" class="section-title">Eliminar ocurrencia</h2>
+        <p>Se va a eliminar «{{ prompt.title }}» del {{ prompt.date || '—' }}@if (prompt.start && prompt.end) {, de {{ prompt.start }} a {{ prompt.end }}}.</p>
+        <p>Solo se da de baja esa ocurrencia: los datos se conservan para la auditoría y el resto de la serie semanal no se modifica.</p>
+        <div class="d-flex justify-content-end gap-2">
+          <button type="button" class="btn btn-clear" data-action="cancel-deletion" (click)="cancelDeletion()"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Cancelar</button>
+          <button type="button" class="btn btn-save" data-action="confirm-deletion" [disabled]="savingDeletion()" (click)="submitDeletion()"><i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar</button>
         </div>
       </section>
     }
@@ -372,7 +393,7 @@ export class ActivitiesHome {
       } satisfies TableAction,
       actionVisible: row => hasVerifiedClassification((row as ActivityRow).category),
     }];
-    // La suspensión escribe: no se ofrece mientras la ruta de escritura no esté habilitada.
+    // La suspensión y la baja escriben: no se ofrecen mientras la ruta de escritura no esté habilitada.
     if (this.writeCapability() !== 'available') return editable;
     return [...editable, {
       key: 'suspension',
@@ -384,6 +405,17 @@ export class ActivitiesHome {
         actionKey: 'suspension',
         iconOnly: true,
         ariaLabel: row => `${(row as ActivityRow).suspended ? 'Reactivar' : 'Suspender'} ${(row as ActivityRow).title}`,
+      } satisfies TableAction,
+      actionVisible: row => hasVerifiedClassification((row as ActivityRow).category),
+    }, {
+      key: 'deletion',
+      name: 'Eliminar',
+      action: {
+        icon: 'bi-trash',
+        label: 'Eliminar',
+        actionKey: 'deletion',
+        iconOnly: true,
+        ariaLabel: row => `Eliminar ${(row as ActivityRow).title}`,
       } satisfies TableAction,
       actionVisible: row => hasVerifiedClassification((row as ActivityRow).category),
     }];
@@ -459,6 +491,10 @@ export class ActivitiesHome {
   // Aviso del cambio de suspensión, por ejemplo cuando repetir el estado no escribió nada.
   protected readonly notice = signal('');
   private readonly suspensionVersions = signal<RowVersions>({ activity: '', occurrence: '' });
+  // Confirmación pendiente de la baja lógica y las dos versiones capturadas al abrirla.
+  protected readonly deletionPrompt = signal<DeletionPrompt | null>(null);
+  protected readonly savingDeletion = signal(false);
+  private readonly deletionVersions = signal<RowVersions>({ activity: '', occurrence: '' });
   private listRequest?: Subscription;
   private listVersion = 0;
   private detailVersion = 0;
@@ -547,6 +583,7 @@ export class ActivitiesHome {
     if (event.actionKey === 'detail') { this.openDetail(event.id); return; }
     if (event.actionKey === 'edit' && this.source() === 'dedicated') void this.openEditForm(String(event.id));
     if (event.actionKey === 'suspension') void this.openSuspensionPrompt(event.id);
+    if (event.actionKey === 'deletion') void this.openDeletionPrompt(event.id);
   }
 
   /** Delega la lectura del detalle según el origen elegido; nunca lo cambia. */
@@ -643,9 +680,10 @@ export class ActivitiesHome {
     this.days.set([]);
     this.detail.set(null);
     this.error.set('');
-    // Cambiar los filtros descarta la confirmación pendiente y sus versiones.
+    // Cambiar los filtros descarta las confirmaciones pendientes y sus versiones.
     this.closeSuspension();
     this.suspensionVersions.set({ activity: '', occurrence: '' });
+    this.cancelDeletion();
     this.notice.set('');
     this.resetBrowse();
   }
@@ -894,6 +932,8 @@ export class ActivitiesHome {
     }
     this.error.set('');
     this.notice.set('');
+    // Cada confirmación es la única abierta: abrir una descarta la otra y sus versiones.
+    this.cancelDeletion();
     this.savingSuspension.set(false);
     this.suspensionVersions.set({
       activity: detail.activityRowVersion ?? '', occurrence: detail.occurrenceRowVersion ?? '',
@@ -963,6 +1003,133 @@ export class ActivitiesHome {
       });
     } catch {
       // La lista ya se refrescó: un detalle que no llega no revierte el cambio confirmado.
+    }
+  }
+
+  /**
+   * Abre la confirmación de la baja de una ocurrencia. La acción solo aplica al origen dedicado,
+   * con escrituras habilitadas y con una clasificación persistida verificada. La confirmación se
+   * respalda con el detalle de la ocurrencia: su categoría elige el segmento de la ruta y sus
+   * versiones quedan capturadas aquí, de modo que confirmar nunca rearma una selección vieja.
+   */
+  protected async openDeletionPrompt(id: string | number): Promise<void> {
+    if (this.source() !== 'dedicated' || this.writeCapability() !== 'available') return;
+    const version = ++this.detailVersion;
+    let detail: DedicatedActivityDetail | null;
+    try {
+      detail = await this.fetchDedicatedDetail(String(id));
+    } catch {
+      if (version === this.detailVersion) this.error.set('No fue posible cargar el detalle de la actividad.');
+      return;
+    }
+    // Una lectura que llega tarde no abre la confirmación sobre un estado ya descartado.
+    if (version !== this.detailVersion || detail === null) return;
+
+    const row = detail.activity;
+    if (!hasVerifiedClassification(row.category)) {
+      // La fila no está clasificada: no es una falta de permisos del operador.
+      this.error.set(
+        'La actividad no tiene una clasificación verificada, por lo que no puede eliminarse.');
+      return;
+    }
+    this.error.set('');
+    this.notice.set('');
+    // Cada confirmación es la única abierta: abrir una descarta la otra y sus versiones.
+    this.cancelSuspension();
+    this.savingDeletion.set(false);
+    this.deletionVersions.set({
+      activity: detail.activityRowVersion ?? '', occurrence: detail.occurrenceRowVersion ?? '',
+    });
+    this.deletionPrompt.set({
+      id: String(row.id), title: row.title, date: row.date, start: row.start, end: row.end,
+      category: row.category,
+    });
+  }
+
+  /** Cierra la confirmación de baja sin enviar nada: la selección no se reutiliza después. */
+  protected cancelDeletion(): void {
+    this.closeDeletion();
+    this.deletionVersions.set({ activity: '', occurrence: '' });
+  }
+
+  /**
+   * Confirma la baja con la identidad y las versiones capturadas al abrir el diálogo. El método
+   * DELETE no lleva cuerpo: las dos versiones viajan escapadas en la consulta, y la categoría
+   * persistida ya eligió el segmento de la ruta.
+   */
+  protected async submitDeletion(): Promise<void> {
+    const prompt = this.deletionPrompt();
+    if (!prompt || this.savingDeletion()) return;
+    const versions = this.deletionVersions();
+    this.savingDeletion.set(true);
+    this.error.set('');
+    this.notice.set('');
+    try {
+      await firstValueFrom(this.http.delete<ApiResponse<unknown>>(
+        this.deletionUrl(prompt, versions)));
+      this.cancelDeletion();
+      // El detalle de la ocurrencia dada de baja deja de leerse: se retira del panel abierto.
+      if (this.detail()?.id === prompt.id) this.detail.set(null);
+      await this.refreshDeletionDate(prompt.date);
+    } catch (error) {
+      // Ninguna versión rechazada se conserva: el intento siguiente vuelve a leer el detalle.
+      this.cancelDeletion();
+      this.error.set(this.deletionMessage(error));
+    }
+  }
+
+  /** Cierra la confirmación de baja pendiente y habilita de nuevo la acción. */
+  private closeDeletion(): void {
+    this.deletionPrompt.set(null);
+    this.savingDeletion.set(false);
+  }
+
+  /**
+   * Ruta de la baja: la categoría persistida fija el segmento y las dos versiones se escapan con
+   * `encodeURIComponent`, que también protege el `+` y el `/` propios del base64.
+   */
+  private deletionUrl(prompt: DeletionPrompt, versions: RowVersions): string {
+    const segment = prompt.category === 'DOCENCIA' ? 'teaching' : 'non-teaching';
+    const query = `activityRowVersion=${encodeURIComponent(versions.activity)}`
+      + `&occurrenceRowVersion=${encodeURIComponent(versions.occurrence)}`;
+    return `${DEDICATED}/${segment}/occurrences/${encodeURIComponent(prompt.id)}?${query}`;
+  }
+
+  /**
+   * Después de una baja confirmada se refresca una sola vez la fecha de la ocurrencia y se
+   * reemplazan sus filas con la lectura del servidor: la lista nunca se muta de forma optimista,
+   * de modo que una respuesta tardía no puede revivir la fila dada de baja.
+   */
+  private async refreshDeletionDate(date: string | null): Promise<void> {
+    if (this.source() !== 'dedicated') return;
+    const anchor = isoDate(date);
+    // Una fecha que la pantalla no muestra no tiene filas que retirar.
+    if (civilDate(anchor) === null || !this.days().some(item => item.date === anchor)) return;
+    const version = this.listVersion;
+    const { category, sector, location } = this.form.getRawValue();
+    try {
+      const result = await firstValueFrom(this.http.get<ApiResponse<ActivityRow[]>>(DEDICATED, {
+        params: { date: anchor, category, sector, location },
+      }));
+      // Un refresco que llega tarde no reemplaza filas de una consulta más reciente.
+      if (version !== this.listVersion) return;
+      this.days.update(days => days.map(item => item.date === anchor
+        ? { date: anchor, rows: result.data } : item));
+    } catch {
+      if (version !== this.listVersion) return;
+      this.error.set('No fue posible cargar las actividades.');
+    }
+  }
+
+  /** Mensaje sanitizado de la baja: nunca repite detalles internos del servidor. */
+  private deletionMessage(error: unknown): string {
+    const status = error instanceof HttpErrorResponse ? error.status : 0;
+    switch (status) {
+      case 400: return 'La solicitud de baja no es válida. Volvé a cargar la actividad e intentá nuevamente.';
+      case 403: return 'No tienes permiso para eliminar actividades de esta categoría.';
+      case 404: return 'La actividad ya no existe o fue eliminada.';
+      case 409: return 'La actividad cambió desde que la abriste. Volvé a cargarla antes de eliminarla.';
+      default: return 'No fue posible eliminar la actividad. Intentá nuevamente más tarde.';
     }
   }
 
