@@ -45,16 +45,33 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
                 || !TimeOnly.TryParseExact(payload.End, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end)
                 || end <= start)
                 return Results.BadRequest(new { title = "La fecha u horario de la actividad no son válidos." });
+            // El límite de la serie se valida aquí, antes de leer datos, igual que la fecha del alta.
+            DateOnly? repeatUntil = null;
+            if (Key(payload.RepeatUntil) is { } limitText)
+            {
+                if (!DateOnly.TryParseExact(limitText, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var limit))
+                    return Results.BadRequest(new { title = "La fecha límite de la repetición no es válida." });
+                var count = WeeklyOccurrences.Count(date, limit);
+                if (count == 0)
+                    return Results.BadRequest(new { title = "La fecha límite de la repetición no puede ser anterior a la fecha de la actividad." });
+                if (count > WeeklyOccurrences.MaximumCount)
+                    return Results.BadRequest(new { title = "La repetición semanal no puede superar las 52 ocurrencias." });
+                repeatUntil = limit;
+            }
             try
             {
                 var result = await dispatcher.Send(new CreateActivity(payload.Type!.Trim(), payload.Title!.Trim(),
                     string.IsNullOrWhiteSpace(payload.Description) ? null : payload.Description.Trim(),
                     isTeaching, date, start, end, payload.Published, Key(payload.Period), Key(payload.CourseCode),
-                    Key(payload.SectionCode), actor), ct);
+                    Key(payload.SectionCode), actor, repeatUntil), ct);
                 // El cuerpo conserva el envelope compartido, igual que las consultas.
-                return result.Data!.Outcome == CreateActivityOutcome.CourseUnavailable
-                    ? Results.BadRequest(new { title = "El curso y la sección indicados no están disponibles." })
-                    : Results.Created($"/api/activities/dedicated/occurrences/{result.Data.Activity?.Activity.Id}", result);
+                return result.Data!.Outcome switch
+                {
+                    CreateActivityOutcome.CourseUnavailable => Results.BadRequest(new { title = "El curso y la sección indicados no están disponibles." }),
+                    CreateActivityOutcome.InvalidSeries => Results.BadRequest(new { title = "La repetición semanal enviada no es válida." }),
+                    _ => Results.Created($"/api/activities/dedicated/occurrences/{result.Data.Activity?.Activity.Id}", result),
+                };
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
@@ -156,7 +173,8 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
     private static string? Key(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     internal sealed record CreateActivityPayload(string? Type, string? Title, string? Description, string? Date,
-        string? Start, string? End, bool Published, string? Period, string? CourseCode, string? SectionCode);
+        string? Start, string? End, bool Published, string? Period, string? CourseCode, string? SectionCode,
+        string? RepeatUntil);
 
     // El tipo no forma parte del cuerpo editable: permanece inmutable en la actividad almacenada.
     internal sealed record UpdateActivityPayload(string? Title, string? Description, bool Published, string? Date,

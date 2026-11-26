@@ -24,33 +24,53 @@
 
 **Salida:** dos ejecuciones de la importación no duplican datos; la muestra importada se puede consultar y comparar con la línea base. **Etapa cerrada.** El [ensayo de importación](importacion-ensayo-sad.md) pasó con datos sintéticos y con cuatro folios reales minimizados en `Sad_Actividades`: 4 inserciones y 0 en la segunda pasada. Auditoría de solo lectura: la base de pruebas tiene 4 actividades, 4 ocurrencias, 4 asignaciones de sala, 4 folios mapeados y 3 cursos; no tiene profesores, auditoría ni notificaciones, y aún no tiene aplicada `AddActivityClassification`. Las categorías se acreditaron desde SAD con auditoría y la muestra se consulta desde `Sad_Actividades` con los manejadores de Application.
 
-### Etapa 3 — Primera versión funcional: alta y edición individual
+### Etapa 3 — Primera versión funcional (cerrada en pruebas)
 
-- Implementar un caso de uso por acción en Application, la persistencia en Infrastructure y los formularios en Angular. Conservar reglas de docente/no docente, curso y sección cuando correspondan, fechas, horarios, publicación, permisos por acción y auditoría.
-- En pruebas, el calendario semanal, la agenda diaria y el detalle leen de la **misma base nueva** en la que se guarda. Si un flujo requiere reservar una sala y no hay una fuente fiable de ocupación, no se habilita esa escritura.
+| Subetapa | Alcance | Estado |
+| --- | --- | --- |
+| 3.1 | Clasificación docente/no docente persistida y sin inferencias | Cerrada · `cc8bbbf` |
+| 3.2 | Lectura dedicada de calendario, agenda, detalle y catálogos, con origen explícito y sin retorno al legado | Cerrada · `2611635` |
+| 3.3 | Alta individual con permisos por categoría, curso validado, transacción y auditoría | Cerrada · `681fa8a`, `655f749` |
+| 3.4 | Edición individual con categoría persistida, concurrencia por versión y auditoría | Cerrada · `b0f452e` |
+| 3.5 | Pantallas Angular de alta y edición, con versiones del detalle y refresco de la fecha | Cerrada · `da91d01`, `0cce30f` |
 
-**Salida:** un operador autorizado puede consultar, crear o editar y volver a ver la actividad. Datos inválidos, falta de permiso y ediciones desactualizadas no dejan cambios parciales.
-
-**Etapa cerrada (entorno de pruebas).** La pantalla de Actividades elige el origen una sola vez, edita desde el detalle con sus dos versiones y refresca la fecha afectada. Servidor: 160 pruebas .NET con LocalDB; cliente: 107 pruebas Angular y build correcto. Pendiente: verificación en navegador contra la API viva y Keycloak real, catálogo de cursos para los selectores, y el `NotificationService` institucional.
+**Salida cumplida:** un operador autorizado consulta, crea, edita y vuelve a ver la actividad. Servidor: 160 pruebas .NET con LocalDB; cliente: 107 pruebas Angular al cerrar la subetapa 3.5. Pendiente fuera de alcance: verificación en navegador contra la API viva y Keycloak real, catálogo de cursos para los selectores y el `NotificationService` institucional.
 
 ### Etapa 4 — Operaciones restantes del legado
 
-- Incorporar búsqueda y ordenamiento, recurrencia, suspensión/reactivación, baja lógica individual y disponibilidad/asignación de salas.
-- Confirmar qué operaciones afectan una sola fecha y cuáles afectan una serie.
+| Subetapa | Alcance | Estado |
+| --- | --- | --- |
+| 4.1 | Búsqueda y ordenamiento en pantalla | Cerrada · `997f8ff` |
+| 4.2 | Recurrencia semanal con límite, desde el alta y con una sola transacción | En curso |
+| 4.3 | Suspensión y reactivación por ocurrencia, con permiso propio y auditoría | Pendiente |
+| 4.4 | Baja lógica individual, exclusión en listados y auditoría | Pendiente |
+| 4.5 | Disponibilidad y asignación de salas | Bloqueada hasta definir la autoridad de ocupación |
 
-**Salida:** pruebas de límites de recurrencia, conflictos simultáneos de salas, auditoría y exclusión de bajas en listados y ocupación.
+**Decisión de alcance:** el alta genera la serie; la edición, la suspensión y la baja actúan sobre una sola ocurrencia. Es lo que hace el legado, donde la edición devuelve el folio solicitado sin tocar sus repeticiones, y evita operaciones masivas sin confirmación.
+
+**Salida de 4.2:** una serie semanal con límite inclusivo se crea completa o no se crea; se rechazan límites inválidos y series demasiado largas; la auditoría registra la serie; la pantalla permite elegir el límite y refresca las fechas afectadas.
+
+**Salida de 4.3 a 4.5:** pruebas de auditoría, exclusión de bajas en listados y ocupación, y conflictos simultáneos de sala cuando 4.5 se desbloquee.
 
 ### Etapa 5 — Integraciones y mejoras de la propuesta
 
-- Migrar los efectos aprobados de correo y reservas externas mediante una cola transaccional. Probar fallos y reenvíos sin duplicados y sin efectos externos reales.
-- Incorporar la selección de profesores, el indicador de sala híbrida, la ubicación de salas `OTRO` y la baja confirmada por selección filtrada.
+| Subetapa | Alcance | Estado |
+| --- | --- | --- |
+| 5.1 | Profesores por actividad: uno o varios del catálogo general | Pendiente · depende del catálogo de personas |
+| 5.2 | Indicador de sala híbrida según los códigos del reporte de Postgrado | Pendiente |
+| 5.3 | Ubicación con el nombre completo para salas `Sector = OTRO` | Pendiente |
+| 5.4 | Baja confirmada de una o varias actividades filtradas por día, curso y horario | Pendiente · depende de 4.4 |
+| 5.5 | Correo y reservas externas con cola transaccional e idempotencia | Pendiente |
 
-**Salida:** cada mejora tiene criterios de aceptación y pruebas; un fallo en una integración no repite el guardado.
+**Salida:** cada subetapa tiene criterios de aceptación y pruebas; un fallo de integración no repite el guardado.
 
 ### Etapa 6 — Aceptación y corte
 
-- Ejecutar suites .NET y Angular, build, verificación de publicación y una importación de ensayo comparada con SAD legado.
-- Antes del corte, verificar las condiciones siguientes y obtener la autorización correspondiente. El corte no forma parte de la primera versión funcional.
+| Subetapa | Alcance | Estado |
+| --- | --- | --- |
+| 6.1 | Importación completa de la historia con comparación contra SAD | Pendiente |
+| 6.2 | Suites, build y verificación de publicación | Pendiente |
+| 6.3 | Decisión y ejecución del corte, con reversión preparada | Pendiente · requiere autorización explícita |
 
 **Salida:** decisión de corte respaldada por la comparación de datos, las pruebas de aceptación y un plan de reversión.
 
@@ -60,4 +80,4 @@
 - **Ocupación:** identificar qué módulos consultan y reservan las mismas salas. No habilitar escrituras compartidas hasta acordar una autoridad de disponibilidad que todos respeten.
 - **Datos y reversión:** comparar el resultado de una importación de ensayo, definir fecha inicial de migración y estrategia de reversión, pausar las escrituras legadas al cortar e importar el último delta. No escribir en las dos bases.
 
-**Estado:** etapas 1 y 2 cerradas con la [comparación por folio](linea-base-sad-legado.md) y el [ensayo de importación](importacion-ensayo-sad.md). La siguiente etapa es alta y edición individual. La primera versión funcional se alcanza al cerrar la etapa 3; las etapas 4 a 6 amplían el alcance y preparan el corte.
+**Estado:** etapas 1, 2 y 3 cerradas; ver [línea base](linea-base-sad-legado.md), [ensayo de importación](importacion-ensayo-sad.md) y [alta y edición](alta-edicion-actividades.md). La etapa 4 avanza por subetapas: 4.1 cerrada y 4.2 en curso. Cada subetapa es una unidad revisable: se puede continuar, cambiar de orden o detenerse sin dejar trabajo a medias.
