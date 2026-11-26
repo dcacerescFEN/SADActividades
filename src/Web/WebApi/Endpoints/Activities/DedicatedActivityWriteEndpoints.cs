@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using Application.Activities.Commands.ChangeActivitySuspension;
 using Application.Activities.Commands.CreateActivity;
+using Application.Activities.Commands.DeleteActivityOccurrence;
 using Application.Activities.Commands.UpdateActivity;
 using Application.Activities.Queries.GetActivities;
 using Application.Activities.Queries.GetActivity;
@@ -29,6 +30,8 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
         MapUpdate(app, "non-teaching", Permission.EDIT_NON_TEACHING_ACTIVITY, false);
         MapSuspension(app, "teaching", Permission.EDIT_TEACHING_ACTIVITY_SUSPENSION_STATE, true);
         MapSuspension(app, "non-teaching", Permission.EDIT_NON_TEACHING_ACTIVITY_SUSPENSION_STATE, false);
+        MapDelete(app, "teaching", Permission.DELETE_TEACHING_ACTIVITY, true);
+        MapDelete(app, "non-teaching", Permission.DELETE_NON_TEACHING_ACTIVITY, false);
     }
 
     private static void MapCreate(IEndpointRouteBuilder app, string segment, string permission, bool isTeaching)
@@ -168,6 +171,49 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                 title: "El cambio de suspensión de actividades no está disponible."); }
+        }).RequireAuthorization(Permission.ACTIVITY_ACCESS, permission)
+          .WithTags("Actividades (ensayo)");
+    }
+
+    private static void MapDelete(IEndpointRouteBuilder app, string segment, string permission, bool isTeaching)
+    {
+        // DELETE no lleva cuerpo: las dos versiones leídas viajan como parámetros de consulta
+        // obligatorios, escapados en base64, y se validan antes de leer la base.
+        app.MapDelete("/api/activities/dedicated/" + segment + "/occurrences/{id:long}", async (long id,
+            string? activityRowVersion, string? occurrenceRowVersion, ClaimsPrincipal user,
+            IRequestDispatcher dispatcher, CancellationToken ct) =>
+        {
+            if (id <= 0) return Results.BadRequest(new { title = "La ocurrencia de actividad no es válida." });
+            var actor = user.Identity?.Name ?? user.FindFirst("preferred_username")?.Value ?? user.FindFirst("sub")?.Value;
+            if (string.IsNullOrWhiteSpace(actor) || actor.Length > 256)
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden,
+                    title: "La sesión no permite identificar al usuario que da de baja la actividad.");
+            // Las dos versiones se validan antes de leer la base, igual que en la edición y la suspensión.
+            if (!RowVersion(activityRowVersion, out var activityVersion)
+                || !RowVersion(occurrenceRowVersion, out var occurrenceVersion))
+                return Results.BadRequest(new { title = "La versión de la actividad enviada no es válida." });
+            try
+            {
+                var result = await dispatcher.Send(new DeleteActivityOccurrence(id, isTeaching,
+                    activityVersion, occurrenceVersion, actor), ct);
+                // El cuerpo conserva el envelope compartido, igual que las demás escrituras.
+                return result.Data!.Outcome switch
+                {
+                    DeleteActivityOccurrenceOutcome.Deleted => Results.Ok(result),
+                    // Una ocurrencia ya dada de baja no se lee: repetir la baja informa que no existe.
+                    DeleteActivityOccurrenceOutcome.NotFound => Results.NotFound(),
+                    DeleteActivityOccurrenceOutcome.CategoryMismatch => Results.Problem(
+                        statusCode: StatusCodes.Status403Forbidden,
+                        title: "La categoría persistida de la actividad no corresponde a la ruta solicitada."),
+                    DeleteActivityOccurrenceOutcome.StaleVersion => Results.Problem(
+                        statusCode: StatusCodes.Status409Conflict,
+                        title: "La actividad cambió desde su lectura; vuelva a cargarla antes de darla de baja."),
+                    _ => Results.BadRequest(new { title = "La baja de la actividad no es válida." }),
+                };
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "La baja de actividades no está disponible."); }
         }).RequireAuthorization(Permission.ACTIVITY_ACCESS, permission)
           .WithTags("Actividades (ensayo)");
     }

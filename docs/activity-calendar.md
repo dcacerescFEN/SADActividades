@@ -1,6 +1,6 @@
 # Calendario de Actividades (solo lectura)
 
-Este documento describe la primera migración funcional de la pestaña Actividades: consulta del calendario diario heredado de `SAD/Actividades/default.aspx`. Incluye la consulta y, en el modo dedicado de ensayo, el alta con recurrencia, la edición y el cambio de suspensión por ocurrencia. No incluye eliminación, asignación de salas ni notificaciones.
+Este documento describe la primera migración funcional de la pestaña Actividades: consulta del calendario diario heredado de `SAD/Actividades/default.aspx`. Incluye la consulta y, en el modo dedicado de ensayo, el alta con recurrencia, la edición, el cambio de suspensión y la baja lógica por ocurrencia. No incluye la eliminación filtrada de varias actividades, la asignación de salas ni las notificaciones.
 
 ## Alcance
 
@@ -87,6 +87,20 @@ Repetir el estado vigente no escribe ni audita: responde `200` informando que no
 
 El aviso a aulas y reservas externas que el sistema legado envía al suspender **no** forma parte de esta subetapa: queda para la integración de notificaciones.
 
+## Baja de ensayo
+
+Con los mismos dos interruptores se habilitan `DELETE /api/activities/dedicated/teaching/occurrences/{id}` y `DELETE /api/activities/dedicated/non-teaching/occurrences/{id}`. Cada ruta exige el acceso al módulo y su permiso de baja (`ACTIVITY_DELETE_TEACHING_ACTIVITY` o `ACTIVITY_DELETE_NON_TEACHING_ACTIVITY`); la ruta fija la categoría.
+
+La baja es **lógica**: solo se escribe `DeletedAt` con un instante UTC en la ocurrencia indicada. La actividad, su curso, las salas, los profesores y el resto de la serie permanecen intactos; los datos se conservan para la auditoría y para el contraste con el sistema legado, que marca `Eliminada` en lugar de borrar.
+
+El método `DELETE` no lleva cuerpo, de modo que las dos versiones de fila que exige la concurrencia viajan como parámetros de consulta **obligatorios**: `activityRowVersion` y `occurrenceRowVersion`, el base64 escapado de las versiones de ocho bytes tomadas de la última lectura del detalle. Una versión ausente, mal formada o de otro largo, o un identificador no positivo, responden `400` sin leer datos.
+
+La categoría persistida decide primero: si no coincide con la ruta, o si la fila todavía no está clasificada, responde `403` y no se escribe nada. Después de la categoría, una versión distinta de la leída responde `409` sin escribir, y la baja también responde `409` si la fila cambia entre la lectura y la escritura. La marca de baja y una única auditoría (`baja`, con la categoría y el instante en su payload) se confirman en una misma transacción; el actor proviene de la sesión autenticada.
+
+Una ocurrencia ya dada de baja no se lee: repetir la baja responde `404` en lugar de duplicar la auditoría. Lo mismo ocurre con un identificador inexistente. Éxito responde `200` con el envelope compartido y el identificador de la ocurrencia dada de baja; un fallo de almacenamiento responde `503` sanitizado.
+
+Las lecturas ya excluyen las bajas: la ocurrencia desaparece de la agenda diaria, de los siete días del calendario semanal y del detalle, mientras el resto de su serie sigue visible. La baja filtrada de **varias** actividades en una sola operación pertenece a la subetapa 5.4 y no forma parte de esta ruta: aquí se da de baja una ocurrencia por operación.
+
 ## Adaptadores de datos
 
 - Los procedimientos se invocan mediante wrappers tipados sobre `ISadContextProcedures`; cada llamada usa parámetros, no SQL concatenado.
@@ -135,5 +149,6 @@ Las pruebas automatizadas usan un adaptador simulado y un servidor de identidad 
 
 - Contraste con datos reales de SAD en una muestra aprobada.
 - Búsqueda en pantalla y ordenamiento por columna: migrados en el modo dedicado de la pantalla, resueltos en el cliente sobre las filas ya cargadas, sin nuevas peticiones ni permisos. El modo legado conserva su comportamiento anterior.
-- Suspensión, eliminación y asignación de salas.
+- Asignación de salas.
+- Baja filtrada de varias actividades en una sola operación (subetapa 5.4).
 - Auditoría e integraciones de correo y reservas.
