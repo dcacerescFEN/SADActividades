@@ -69,6 +69,8 @@ interface DedicatedActivityDetail {
 interface CreateActivityResult {
   outcome: string;
   activity: DedicatedActivityDetail | null;
+  /** Identificadores de la serie en orden cronológico; solo confirman el alta. */
+  occurrenceIds?: string[] | null;
 }
 
 /** Panel de detalle común a los dos orígenes. */
@@ -81,9 +83,36 @@ interface DetailPanel {
 type FormMode = 'closed' | 'create' | 'edit';
 interface ActivityFormValue {
   category: string; type: string; title: string; description: string; published: boolean; date: string;
-  start: string; end: string; period: string; course: string; section: string;
+  start: string; end: string; period: string; course: string; section: string; repeatUntil: string;
 }
 interface RowVersions { activity: string; occurrence: string; }
+
+/** Tope propio de la migración: ninguna serie semanal supera esta cantidad de ocurrencias. */
+const MAX_WEEKLY_OCCURRENCES = 52;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Interpreta una fecha civil AAAA-MM-DD en milisegundos UTC; devuelve nulo si el texto no es
+ * una fecha real, igual que la validación de la consulta del calendario.
+ */
+function civilDate(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  if (Number.isNaN(time)) return null;
+  return new Date(time).toISOString().slice(0, 10) === value ? time : null;
+}
+
+/**
+ * Ocurrencias de una serie semanal con límite inclusivo: nulo cuando alguna fecha no es
+ * válida y cero cuando el límite es anterior al inicio.
+ */
+function weeklyOccurrences(start: string, limit: string): number | null {
+  const from = civilDate(start);
+  const to = civilDate(limit);
+  if (from === null || to === null) return null;
+  if (to < from) return 0;
+  return Math.floor((to - from) / (7 * DAY_MS)) + 1;
+}
 
 /** Convierte la fecha dd/MM/yyyy del contrato dedicado al formato del input date. */
 function isoDate(display: string | null | undefined): string {
@@ -149,6 +178,13 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
             <div class="form-floating"><input id="activity-form-date" class="form-control" type="date" placeholder="Fecha" formControlName="date"><label for="activity-form-date">Fecha</label></div>
             <div class="form-floating"><input id="activity-form-start" class="form-control" type="time" placeholder="Hora de inicio" formControlName="start"><label for="activity-form-start">Hora de inicio</label></div>
             <div class="form-floating"><input id="activity-form-end" class="form-control" type="time" placeholder="Hora de fin" formControlName="end"><label for="activity-form-end">Hora de fin</label></div>
+            @if (formMode() === 'create') {
+              <div>
+                <div class="form-floating"><input id="activity-form-repeat-until" class="form-control" type="date" placeholder="Repetir hasta" formControlName="repeatUntil" aria-describedby="activity-form-repeat-help"><label for="activity-form-repeat-until">Repetir hasta</label></div>
+                <p id="activity-form-repeat-help" class="form-text small mt-1 mb-0">Opcional: repite la actividad cada 7 días hasta esa fecha, inclusive, con un máximo de 52 ocurrencias. Editar o suspender afecta solo una ocurrencia.</p>
+                @if (repeatError()) { <p class="text-danger small mb-0" role="alert" data-repeat-error>{{ repeatError() }}</p> }
+              </div>
+            }
             @if (formTeaching()) {
               <div class="form-floating"><input id="activity-form-period" class="form-control" type="text" placeholder="Período" formControlName="period" maxlength="20"><label for="activity-form-period">Período</label></div>
               <div class="form-floating"><input id="activity-form-course" class="form-control" type="text" placeholder="Curso" formControlName="course" maxlength="30"><label for="activity-form-course">Curso</label></div>
@@ -263,6 +299,8 @@ export class ActivitiesHome {
     period: '',
     course: '',
     section: '',
+    // Límite inclusivo de una serie semanal; vacío crea una sola ocurrencia, como antes.
+    repeatUntil: '',
   });
   protected readonly categoryOptions: Option[] = [
     { value: 'DOCENCIA', text: 'Docente' }, { value: 'OTRO', text: 'No docente' },
@@ -371,6 +409,8 @@ export class ActivitiesHome {
   protected readonly formMode = signal<FormMode>('closed');
   protected readonly formTeaching = signal(false);
   protected readonly formError = signal('');
+  // Error de la serie anunciado junto al campo «Repetir hasta», sin descartar lo ingresado.
+  protected readonly repeatError = signal('');
   protected readonly saving = signal(false);
   private readonly editTarget = signal<string>('');
   private readonly rowVersions = signal<RowVersions>({ activity: '', occurrence: '' });
@@ -394,6 +434,8 @@ export class ActivitiesHome {
     this.activityForm.controls.category.valueChanges.subscribe(value => {
       if (this.formMode() === 'create') this.formTeaching.set(value === 'DOCENCIA');
     });
+    // Corregir el límite retira el error anterior sin tocar los valores ingresados.
+    this.activityForm.controls.repeatUntil.valueChanges.subscribe(() => this.repeatError.set(''));
     // La sonda elige el origen una sola vez por sesión de pantalla; no se repite ni se mezcla.
     void this.selectSource();
   }
@@ -610,11 +652,13 @@ export class ActivitiesHome {
     this.rowVersions.set({ activity: '', occurrence: '' });
     this.formTeaching.set(true);
     this.formError.set('');
+    this.repeatError.set('');
     this.saving.set(false);
     this.formMode.set('create');
     this.activityForm.reset({
       category: 'DOCENCIA', type: '', title: '', description: '', published: true,
       date: this.form.controls.date.value, start: '08:00', end: '09:00', period: '', course: '', section: '',
+      repeatUntil: '',
     }, { emitEvent: false });
   }
 
@@ -652,6 +696,8 @@ export class ActivitiesHome {
       category: row.category, type: row.type, title: row.title, description: detail.description ?? '',
       published: row.published, date: isoDate(row.date), start: row.start ?? '', end: row.end ?? '',
       period: detail.period ?? '', course: row.course ?? '', section: row.section ?? '',
+      // La edición alcanza una sola ocurrencia: nunca lleva límite de serie.
+      repeatUntil: '',
     }, { emitEvent: false });
     // El tipo es inmutable y la categoría la fija la ruta: ninguno se edita.
     this.activityForm.controls.type.disable({ emitEvent: false });
@@ -665,6 +711,7 @@ export class ActivitiesHome {
     this.editTarget.set('');
     this.rowVersions.set({ activity: '', occurrence: '' });
     this.formError.set('');
+    this.repeatError.set('');
     this.saving.set(false);
   }
 
@@ -685,6 +732,25 @@ export class ActivitiesHome {
       this.formError.set('Una actividad docente requiere período, curso y sección.');
       return;
     }
+    // La serie se valida antes de enviar: el límite se rechaza junto al campo, sin
+    // descartar los valores ya ingresados.
+    const limit = mode === 'create' ? raw.repeatUntil.trim() : '';
+    this.repeatError.set('');
+    if (limit) {
+      const occurrences = weeklyOccurrences(raw.date, limit);
+      if (occurrences === null) {
+        this.repeatError.set('Ingresá una fecha límite válida para repetir la actividad.');
+        return;
+      }
+      if (occurrences === 0) {
+        this.repeatError.set('La fecha límite no puede ser anterior a la fecha de la actividad.');
+        return;
+      }
+      if (occurrences > MAX_WEEKLY_OCCURRENCES) {
+        this.repeatError.set('La serie no puede superar las 52 ocurrencias.');
+        return;
+      }
+    }
 
     const segment = teaching ? 'teaching' : 'non-teaching';
     this.formError.set('');
@@ -692,9 +758,11 @@ export class ActivitiesHome {
     try {
       if (mode === 'create') {
         const response = await firstValueFrom(this.http.post<ApiResponse<CreateActivityResult>>(
-          `${DEDICATED}/${segment}`, this.createBody(raw, teaching)));
-        const created = response.data?.activity?.activity?.id;
-        await this.saved(raw.date, created === undefined || created === null ? '' : String(created));
+          `${DEDICATED}/${segment}`, this.createBody(raw, teaching, limit)));
+        // Los identificadores de la serie solo confirman el alta: las fechas a refrescar
+        // provienen del formulario, nunca de esa lista.
+        const created = response.data?.occurrenceIds?.[0] ?? response.data?.activity?.activity?.id;
+        await this.saved(raw.date, created === undefined || created === null ? '' : String(created), limit);
         return;
       }
       if (!this.editTarget()) {
@@ -713,23 +781,25 @@ export class ActivitiesHome {
   }
 
   /** Cierra el formulario, refresca los días afectados y relee el detalle del mismo modo. */
-  private async saved(date: string, id: string): Promise<void> {
+  private async saved(date: string, id: string, limit = ''): Promise<void> {
     this.saving.set(false);
     this.closeForm();
-    await this.refreshDays(date);
+    await this.refreshDays(date, limit);
     if (id) await this.loadDedicatedDetail(id);
   }
 
   /**
-   * Refresca el día que el operador está mirando y la fecha nueva de la actividad guardada:
-   * cambiar la fecha deja obsoleto el día visible. Una misma fecha se consulta una sola vez y
-   * una respuesta tardía no pisa un estado más reciente.
+   * Refresca la vista visible y las fechas conocidas del formulario —inicio y límite de la
+   * serie—: cambiar la fecha deja obsoleto el día visible. Las fechas se agrupan por valor
+   * para consultar cada una una sola vez, nunca una por ocurrencia, y una respuesta tardía no
+   * pisa un estado más reciente.
    */
-  private async refreshDays(newDate: string): Promise<void> {
+  private async refreshDays(...anchors: string[]): Promise<void> {
     if (this.source() !== 'dedicated') return;
     const visible = this.days().map(item => item.date);
     if (!visible.length) return;
-    const targets = [...new Set([...visible, ...(newDate ? [newDate] : [])])];
+    const known = anchors.filter(anchor => civilDate(anchor) !== null);
+    const targets = [...new Set([...visible, ...known])];
     const version = this.listVersion;
     const { category, sector, location } = this.form.getRawValue();
     try {
@@ -746,15 +816,20 @@ export class ActivitiesHome {
     }
   }
 
-  /** Cuerpo del alta: la categoría la fija la ruta y nunca se envía. */
-  private createBody(raw: ActivityFormValue, teaching: boolean): Record<string, unknown> {
-    return {
+  /**
+   * Cuerpo del alta: la categoría la fija la ruta y nunca se envía. El límite solo viaja
+   * cuando el operador lo completó; sin él el cuerpo es idéntico al alta individual.
+   */
+  private createBody(raw: ActivityFormValue, teaching: boolean, limit = ''): Record<string, unknown> {
+    const body: Record<string, unknown> = {
       type: raw.type.trim(), title: raw.title.trim(), description: nullable(raw.description),
       date: raw.date, start: raw.start, end: raw.end, published: raw.published,
       period: teaching ? nullable(raw.period) : null,
       courseCode: teaching ? nullable(raw.course) : null,
       sectionCode: teaching ? nullable(raw.section) : null,
     };
+    if (limit) body['repeatUntil'] = limit;
+    return body;
   }
 
   /** Cuerpo de la edición: ni la categoría ni el tipo viajan; las versiones son las del detalle. */

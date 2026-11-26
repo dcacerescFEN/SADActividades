@@ -41,7 +41,7 @@
 | Subetapa | Alcance | Estado |
 | --- | --- | --- |
 | 4.1 | Búsqueda y ordenamiento en pantalla | Cerrada · `997f8ff` |
-| 4.2 | Recurrencia semanal con límite, desde el alta y con una sola transacción | En curso |
+| 4.2 | Recurrencia semanal con límite, desde el alta y con una sola transacción | Servidor cerrado · `249bf03`; falta la pantalla |
 | 4.3 | Suspensión y reactivación por ocurrencia, con permiso propio y auditoría | Pendiente |
 | 4.4 | Baja lógica individual, exclusión en listados y auditoría | Pendiente |
 | 4.5 | Disponibilidad y asignación de salas | Bloqueada hasta definir la autoridad de ocupación |
