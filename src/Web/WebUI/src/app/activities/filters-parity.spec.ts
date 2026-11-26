@@ -24,17 +24,26 @@ describe('paridad de filtros del calendario', () => {
 
   afterEach(() => controller.verify());
 
-  /** Crea la pantalla y resuelve los catálogos iniciales. */
-  function create(): ComponentFixture<ActivitiesHome> {
+  /** Crea la pantalla con la sonda de origen en 404 y resuelve los catálogos legados. */
+  async function create(): Promise<ComponentFixture<ActivitiesHome>> {
     const fixture = TestBed.createComponent(ActivitiesHome);
     fixture.detectChanges();
+    controller.expectOne(request => request.url === '/api/activities/dedicated/catalogs')
+      .flush({}, { status: 404, statusText: 'Not Found' });
+    await fixture.whenStable();
     controller.expectOne(request => request.url === '/api/activities/catalogs').flush(catalogs);
     fixture.detectChanges();
     return fixture;
   }
 
-  it('recarga las ubicaciones cuando cambia el sector', () => {
-    const fixture = create();
+  /** Envía el formulario de filtros por su evento público de Angular. */
+  function submit(fixture: ComponentFixture<ActivitiesHome>): void {
+    fixture.debugElement.query(By.css('form[data-form="filters"]')).triggerEventHandler('ngSubmit');
+    fixture.detectChanges();
+  }
+
+  it('recarga las ubicaciones cuando cambia el sector', async () => {
+    const fixture = await create();
     fixture.componentInstance.form.controls.sector.setValue('Torre');
     fixture.detectChanges();
     const request = controller.expectOne(item => item.url === '/api/activities/catalogs');
@@ -43,10 +52,9 @@ describe('paridad de filtros del calendario', () => {
   });
 
   it('descarta un detalle que llega después de cambiar los filtros', async () => {
-    const fixture = create();
+    const fixture = await create();
     (fixture.nativeElement.querySelector('[data-view="day"]') as HTMLButtonElement).click();
-    fixture.debugElement.query(By.css('form')).triggerEventHandler('ngSubmit');
-    fixture.detectChanges();
+    submit(fixture);
     controller.expectOne(request => request.url === '/api/activities')
       .flush({ success: true, message: '', data: [row] });
     await fixture.whenStable();

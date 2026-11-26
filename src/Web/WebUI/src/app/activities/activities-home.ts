@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { NgSelectModule } from '@ng-select/ng-select';
 import { firstValueFrom, forkJoin, map, type Subscription } from 'rxjs';
 import { Table, type TableAction, type TableColumn } from '../shared/components/table';
@@ -9,10 +9,18 @@ import { Table, type TableAction, type TableColumn } from '../shared/components/
 interface ApiResponse<T> { success: boolean; message: string; data: T; }
 interface Option { value: string; text: string; }
 interface Catalogs { categories: Option[]; types: Option[]; sectors: Option[]; locations: Option[]; }
+
+/** Base de las lecturas y escrituras de ensayo; el origen dedicado nunca usa las rutas legadas. */
+const DEDICATED = '/api/activities/dedicated';
+
+/** Origen de datos de la pantalla: se elige una sola vez por sesión y no se mezcla. */
+type ActivitySource = 'unknown' | 'legacy' | 'dedicated';
+
 interface ActivityRow {
-  id: number; title: string; course: string | null; professor: string | null; category: string; type: string;
-  date: string | null; start: string | null; end: string | null; studentType: string | null;
-  modality: string | null; promotion: string | null; rooms: string | null; published: boolean; suspended: boolean;
+  id: number | string; title: string; course?: string | null; section?: string | null;
+  professor?: string | null; category: string; type: string; date: string | null; start: string | null;
+  end: string | null; rooms: string | null; published: boolean; suspended: boolean;
+  legacyFolio?: number | null;
 }
 type ActivityView = 'week' | 'day';
 interface ActivityDay { date: string; rows: ActivityRow[]; }
@@ -32,10 +40,74 @@ function calendarDates(date: string, view: ActivityView): string[] {
   });
 }
 
+/** Detalle legado de solo lectura, que no publica versiones de fila. */
 interface ActivityDetail {
   id: number; title: string; description: string; courseCode: string; section: string; module: string;
   period: string; type: string; date: string | null; start: string | null; end: string | null;
   rooms: string | null; published: boolean;
+}
+
+/** Detalle dedicado: única lectura que publica las versiones que la edición exige devolver. */
+interface DedicatedActivityDetail {
+  activity: ActivityRow;
+  description: string | null;
+  period: string | null;
+  activityRowVersion?: string | null;
+  occurrenceRowVersion?: string | null;
+}
+
+/** Resultado del alta dedicada; el identificador creado es el de la ocurrencia. */
+interface CreateActivityResult {
+  outcome: string;
+  activity: DedicatedActivityDetail | null;
+}
+
+/** Panel de detalle común a los dos orígenes. */
+interface DetailPanel {
+  id: string; title: string; description: string; type: string; courseCode: string; section: string;
+  period: string; date: string | null; start: string | null; end: string | null; rooms: string | null;
+  published: boolean; category: string; activityRowVersion: string; occurrenceRowVersion: string;
+}
+
+type FormMode = 'closed' | 'create' | 'edit';
+interface ActivityFormValue {
+  category: string; type: string; title: string; description: string; published: boolean; date: string;
+  start: string; end: string; period: string; course: string; section: string;
+}
+interface RowVersions { activity: string; occurrence: string; }
+
+/** Convierte la fecha dd/MM/yyyy del contrato dedicado al formato del input date. */
+function isoDate(display: string | null | undefined): string {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(display ?? '');
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : '';
+}
+
+/** Normaliza un texto opcional al valor nulo que el contrato dedicado espera. */
+function nullable(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
+}
+
+/** Traduce el detalle legado al panel común sin alterar cómo se muestra. */
+function legacyPanel(detail: ActivityDetail): DetailPanel {
+  return {
+    id: String(detail.id), title: detail.title, description: detail.description, type: detail.type,
+    courseCode: detail.courseCode, section: detail.section, period: detail.period, date: detail.date,
+    start: detail.start, end: detail.end, rooms: detail.rooms, published: detail.published, category: '',
+    activityRowVersion: '', occurrenceRowVersion: '',
+  };
+}
+
+/** Traduce el detalle dedicado al panel común conservando sus versiones de fila. */
+function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
+  const row = detail.activity;
+  return {
+    id: String(row.id), title: row.title, description: detail.description ?? '', type: row.type,
+    courseCode: row.course ?? '', section: row.section ?? '', period: detail.period ?? '', date: row.date,
+    start: row.start, end: row.end, rooms: row.rooms, published: row.published,
+    category: row.category, activityRowVersion: detail.activityRowVersion ?? '',
+    occurrenceRowVersion: detail.occurrenceRowVersion ?? '',
+  };
 }
 
 @Component({
@@ -44,12 +116,44 @@ interface ActivityDetail {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page-header"><h1 class="page-title">Calendario de Actividades</h1><p class="page-subtitle">Consulta de actividades docentes y no docentes.</p></div>
+    @if (source() === 'dedicated') {
+      <div class="d-flex justify-content-end mb-3">
+        <button type="button" class="btn btn-create" data-action="create" (click)="openCreateForm()"><i class="bi bi-plus-circle me-1" aria-hidden="true"></i>Nueva actividad</button>
+      </div>
+    }
+    @if (formMode() !== 'closed') {
+      <section class="form-section" aria-labelledby="activity-form-heading">
+        <h2 id="activity-form-heading" class="section-title">{{ formMode() === 'edit' ? 'Editar actividad' : 'Nueva actividad' }}</h2>
+        <form [formGroup]="activityForm" (ngSubmit)="save()" data-form="activity" novalidate>
+          <div class="activity-form-grid">
+            <div class="ng-select-container-custom"><label class="floating-label" for="activity-form-category">Categoría</label><ng-select id="activity-form-category" class="ng-select-custom" formControlName="category" [items]="categoryOptions" bindLabel="text" bindValue="value" [searchable]="true" [clearable]="false" appendTo="body" /></div>
+            <div class="ng-select-container-custom"><label class="floating-label" for="activity-form-type">Tipo</label><ng-select id="activity-form-type" class="ng-select-custom" formControlName="type" [items]="catalogs().types" bindLabel="text" bindValue="value" [searchable]="true" [clearable]="false" appendTo="body" /></div>
+            <div class="form-floating"><input id="activity-form-title" class="form-control" type="text" placeholder="Título" formControlName="title" maxlength="200"><label for="activity-form-title">Título</label></div>
+            <div class="form-floating"><input id="activity-form-date" class="form-control" type="date" placeholder="Fecha" formControlName="date"><label for="activity-form-date">Fecha</label></div>
+            <div class="form-floating"><input id="activity-form-start" class="form-control" type="time" placeholder="Hora de inicio" formControlName="start"><label for="activity-form-start">Hora de inicio</label></div>
+            <div class="form-floating"><input id="activity-form-end" class="form-control" type="time" placeholder="Hora de fin" formControlName="end"><label for="activity-form-end">Hora de fin</label></div>
+            @if (formTeaching()) {
+              <div class="form-floating"><input id="activity-form-period" class="form-control" type="text" placeholder="Período" formControlName="period" maxlength="20"><label for="activity-form-period">Período</label></div>
+              <div class="form-floating"><input id="activity-form-course" class="form-control" type="text" placeholder="Curso" formControlName="course" maxlength="30"><label for="activity-form-course">Curso</label></div>
+              <div class="form-floating"><input id="activity-form-section" class="form-control" type="text" placeholder="Sección" formControlName="section" maxlength="2"><label for="activity-form-section">Sección</label></div>
+            }
+            <div class="form-floating activity-form-wide"><textarea id="activity-form-description" class="form-control" placeholder="Descripción" formControlName="description" maxlength="1000"></textarea><label for="activity-form-description">Descripción</label></div>
+            <div class="form-check activity-form-check"><input id="activity-form-published" class="form-check-input" type="checkbox" formControlName="published"><label class="form-check-label" for="activity-form-published">Publicada</label></div>
+          </div>
+          <div class="d-flex justify-content-end gap-2 mt-3">
+            <button type="button" class="btn btn-clear" data-action="cancel" (click)="closeForm()"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Cancelar</button>
+            <button type="submit" class="btn btn-create" data-action="save" [disabled]="saving()"><i class="bi bi-save me-1" aria-hidden="true"></i>{{ saving() ? 'Guardando…' : 'Guardar' }}</button>
+          </div>
+          @if (formError()) { <div class="alert alert-danger mt-3" role="alert" data-form-error>{{ formError() }}</div> }
+        </form>
+      </section>
+    }
     <div class="btn-group mb-3" role="group" aria-label="Vista de actividades">
       <button type="button" class="btn btn-outline-primary" data-view="week" [class.active]="view() === 'week'" [attr.aria-pressed]="view() === 'week'" (click)="selectView('week')">Calendario semanal</button>
       <button type="button" class="btn btn-outline-primary" data-view="day" [class.active]="view() === 'day'" [attr.aria-pressed]="view() === 'day'" (click)="selectView('day')">Agenda diaria</button>
     </div>
     <section class="form-section" aria-labelledby="filters-title"><h2 id="filters-title" class="section-title">Filtros</h2>
-      <form [formGroup]="form" (ngSubmit)="loadActivities()" class="filters-grid">
+      <form [formGroup]="form" (ngSubmit)="loadActivities()" data-form="filters" class="filters-grid">
         <div class="form-floating"><input id="activity-date" class="form-control" type="date" placeholder="Fecha" formControlName="date"><label for="activity-date">Fecha</label></div>
         <div class="ng-select-container-custom"><label class="floating-label" for="activity-category">Categoría</label><ng-select id="activity-category" class="ng-select-custom" formControlName="category" [items]="catalogs().categories" bindLabel="text" bindValue="value" [searchable]="true" [clearable]="false" appendTo="body" /></div>
         <div class="ng-select-container-custom"><label class="floating-label" for="activity-sector">Sector</label><ng-select id="activity-sector" class="ng-select-custom" formControlName="sector" [items]="catalogs().sectors" bindLabel="text" bindValue="value" [searchable]="true" [clearable]="false" appendTo="body" /></div>
@@ -74,7 +178,7 @@ interface ActivityDetail {
                 @for (item of day.rows; track $index) {
                   <li class="border-top py-2">
                     <span class="d-block small">{{ item.start || '—' }}–{{ item.end || '—' }}</span>
-                    <button type="button" class="btn btn-link text-start p-0" (click)="loadDetail(item.id)">{{ item.title }}</button>
+                    <button type="button" class="btn btn-link text-start p-0" (click)="openDetail(item.id)">{{ item.title }}</button>
                     @if (item.rooms) { <span class="d-block small">{{ item.rooms }}</span> }
                     @if (item.suspended) { <span class="badge text-bg-warning">Suspendida</span> }
                   </li>
@@ -87,17 +191,21 @@ interface ActivityDetail {
       </section>
     } @else if (view() === 'day' && days().length) {
       @if (days()[0].rows.length) {
-        <section class="form-section"><h2 class="section-title">Actividades del día</h2><app-table [rows]="days()[0].rows" [columns]="columns" (actionEvent)="handleAction($event)" /><p>Total: {{ days()[0].rows.length }}</p></section>
+        <section class="form-section"><h2 class="section-title">Actividades del día</h2><app-table [rows]="days()[0].rows" [columns]="columns()" (actionEvent)="handleAction($event)" /><p>Total: {{ days()[0].rows.length }}</p></section>
       } @else { <p role="status">No hay actividades para este día.</p> }
     }
-    @if (detail(); as item) { <aside class="detail-panel" aria-label="Detalle de actividad"><h2>{{ item.title }}</h2><p>{{ item.description || 'Sin descripción.' }}</p><dl><dt>Tipo</dt><dd>{{ item.type }}</dd><dt>Curso</dt><dd>{{ item.courseCode || '—' }} {{ item.section }}</dd><dt>Fecha y hora</dt><dd>{{ item.date || '—' }} {{ item.start || '' }}–{{ item.end || '' }}</dd><dt>Ubicación</dt><dd>{{ item.rooms || '—' }}</dd><dt>Publicada</dt><dd>{{ item.published ? 'Sí' : 'No' }}</dd></dl><button type="button" class="btn btn-clear" (click)="detail.set(null)">Cerrar</button></aside> }
+    @if (detail(); as item) { <aside class="detail-panel" aria-label="Detalle de actividad"><h2>{{ item.title }}</h2><p>{{ item.description || 'Sin descripción.' }}</p><dl><dt>Tipo</dt><dd>{{ item.type }}</dd><dt>Curso</dt><dd>{{ item.courseCode || '—' }} {{ item.section }}</dd><dt>Fecha y hora</dt><dd>{{ item.date || '—' }} {{ item.start || '' }}–{{ item.end || '' }}</dd><dt>Ubicación</dt><dd>{{ item.rooms || '—' }}</dd><dt>Publicada</dt><dd>{{ item.published ? 'Sí' : 'No' }}</dd></dl><button type="button" class="btn btn-clear" (click)="closeDetail()">Cerrar</button></aside> }
   `,
   styles: `
     .filters-grid{display:grid;grid-template-columns:repeat(4,minmax(10rem,1fr)) auto;gap:1rem;align-items:end}
+    .activity-form-grid{display:grid;grid-template-columns:repeat(3,minmax(12rem,1fr));gap:1rem;align-items:start}
+    .activity-form-wide{grid-column:1/-1}
+    .activity-form-wide textarea{min-height:7rem}
+    .activity-form-check{align-self:end;padding-bottom:.9rem;margin-bottom:0}
     .week-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.5rem}
     .week-day{overflow-wrap:anywhere}
     .detail-panel{margin-top:1rem;padding:1rem;background:#fff;border:1px solid #ccd7e5}
-    @media(max-width:900px){.filters-grid{grid-template-columns:1fr}.week-grid{grid-template-columns:repeat(auto-fit,minmax(10rem,1fr))}}
+    @media(max-width:900px){.filters-grid{grid-template-columns:1fr}.activity-form-grid{grid-template-columns:1fr}.week-grid{grid-template-columns:repeat(auto-fit,minmax(10rem,1fr))}}
   `,
 })
 export class ActivitiesHome {
@@ -105,41 +213,81 @@ export class ActivitiesHome {
   readonly form = inject(FormBuilder).nonNullable.group({
     date: new Date().toISOString().slice(0, 10), category: '-100', sector: 'TODOS', location: 'TODAS',
   });
-  // Columnas del calendario con la misma información y textos que la tabla anterior.
-  protected readonly columns: readonly TableColumn[] = [
-    { key: 'title', name: 'Actividad' },
-    { key: 'course', name: 'Curso' },
-    { key: 'professor', name: 'Profesor' },
-    { key: 'category', name: 'Categoría' },
-    { key: 'type', name: 'Tipo' },
-    { key: 'date', name: 'Fecha' },
-    { key: 'schedule', name: 'Horario', format: row => {
-      const activity = row as ActivityRow;
-      return `${activity.start || '—'}–${activity.end || '—'}`;
-    } },
-    { key: 'rooms', name: 'Ubicación' },
-    { key: 'published', name: 'Publicar', format: row => ((row as ActivityRow).published ? 'Sí' : 'No') },
-    { key: 'suspended', name: 'Suspendida', format: row => ((row as ActivityRow).suspended ? 'Sí' : 'No') },
-    {
-      key: 'detail',
-      name: 'Detalle',
-      action: {
-        icon: 'bi-info-circle',
-        label: 'Ver detalle',
-        actionKey: 'detail',
-        iconOnly: true,
-        ariaLabel: row => `Ver detalle de ${(row as ActivityRow).title}`,
-      } satisfies TableAction,
-    },
+  // Campos del alta y la edición de ensayo; la categoría solo elige la ruta y nunca viaja en el cuerpo.
+  readonly activityForm = inject(FormBuilder).nonNullable.group({
+    category: 'DOCENCIA',
+    type: ['', Validators.required],
+    title: ['', [Validators.required, Validators.maxLength(200)]],
+    description: ['', Validators.maxLength(1000)],
+    published: true,
+    date: ['', Validators.required],
+    start: ['', Validators.required],
+    end: ['', Validators.required],
+    period: '',
+    course: '',
+    section: '',
+  });
+  protected readonly categoryOptions: Option[] = [
+    { value: 'DOCENCIA', text: 'Docente' }, { value: 'OTRO', text: 'No docente' },
   ];
+  // Columnas del calendario con la misma información y textos que la tabla anterior.
+  protected readonly columns = computed<readonly TableColumn[]>(() => {
+    const columns: TableColumn[] = [
+      { key: 'title', name: 'Actividad' },
+      { key: 'course', name: 'Curso' },
+      { key: 'professor', name: 'Profesor' },
+      { key: 'category', name: 'Categoría' },
+      { key: 'type', name: 'Tipo' },
+      { key: 'date', name: 'Fecha' },
+      { key: 'schedule', name: 'Horario', format: row => {
+        const activity = row as ActivityRow;
+        return `${activity.start || '—'}–${activity.end || '—'}`;
+      } },
+      { key: 'rooms', name: 'Ubicación' },
+      { key: 'published', name: 'Publicar', format: row => ((row as ActivityRow).published ? 'Sí' : 'No') },
+      { key: 'suspended', name: 'Suspendida', format: row => ((row as ActivityRow).suspended ? 'Sí' : 'No') },
+      {
+        key: 'detail',
+        name: 'Detalle',
+        action: {
+          icon: 'bi-info-circle',
+          label: 'Ver detalle',
+          actionKey: 'detail',
+          iconOnly: true,
+          ariaLabel: row => `Ver detalle de ${(row as ActivityRow).title}`,
+        } satisfies TableAction,
+      },
+    ];
+    // La edición existe solo en el origen dedicado; el legado permanece de solo lectura.
+    if (this.source() !== 'dedicated') return columns;
+    return [...columns, {
+      key: 'edit',
+      name: 'Editar',
+      action: {
+        icon: 'bi-pencil',
+        label: 'Editar',
+        actionKey: 'edit',
+        iconOnly: true,
+        ariaLabel: row => `Editar ${(row as ActivityRow).title}`,
+      } satisfies TableAction,
+    }];
+  });
   protected readonly catalogs = signal<Catalogs>({ categories: [{ value: '-100', text: 'Todas' }, { value: '1', text: 'Docentes' }, { value: '0', text: 'No docentes' }], types: [], sectors: [{ value: 'TODOS', text: 'Todos' }], locations: [{ value: 'TODAS', text: 'Todas' }] });
+  protected readonly source = signal<ActivitySource>('unknown');
   protected readonly view = signal<ActivityView>('week');
   protected readonly days = signal<ActivityDay[]>([]);
   protected readonly weeklyTotal = computed(() => this.days().reduce((total, day) => total + day.rows.length, 0));
-  protected readonly detail = signal<ActivityDetail | null>(null);
+  protected readonly detail = signal<DetailPanel | null>(null);
   protected readonly loading = signal(false);
   protected readonly error = signal('');
+  protected readonly formMode = signal<FormMode>('closed');
+  protected readonly formTeaching = signal(false);
+  protected readonly formError = signal('');
+  protected readonly saving = signal(false);
+  private readonly editTarget = signal<string>('');
+  private readonly rowVersions = signal<RowVersions>({ activity: '', occurrence: '' });
   private listRequest?: Subscription;
+  private listVersion = 0;
   private detailVersion = 0;
 
   constructor() {
@@ -148,20 +296,80 @@ export class ActivitiesHome {
     this.form.valueChanges.subscribe(() => this.invalidateResults());
     // Las ubicaciones dependen del sector elegido, igual que en el calendario legado.
     this.form.controls.sector.valueChanges.subscribe(() => void this.loadCatalogs());
-    void this.loadCatalogs();
+    // En el alta, la categoría elegida decide qué campos de curso se muestran.
+    this.activityForm.controls.category.valueChanges.subscribe(value => {
+      if (this.formMode() === 'create') this.formTeaching.set(value === 'DOCENCIA');
+    });
+    // La sonda elige el origen una sola vez por sesión de pantalla; no se repite ni se mezcla.
+    void this.selectSource();
+  }
+
+  /**
+   * Sondea la ruta dedicada de catálogos: un 2xx habilita el origen dedicado y su respuesta
+   * se reutiliza como catálogos; un 404 mantiene el camino legado. Cualquier otro fallo se
+   * informa como error y no se sustituye por una lectura legada.
+   */
+  private async selectSource(): Promise<void> {
+    try {
+      const result = await firstValueFrom(this.http.get<ApiResponse<Catalogs>>(`${DEDICATED}/catalogs`, {
+        params: { category: 'TODAS', sector: 'TODOS' },
+      }));
+      this.catalogs.set(result.data);
+      this.source.set('dedicated');
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 404) {
+        this.source.set('legacy');
+        await this.loadCatalogs();
+        return;
+      }
+      this.source.set('unknown');
+      this.error.set(error instanceof HttpErrorResponse && error.status === 403
+        ? 'No tienes permiso para consultar actividades.'
+        : 'No fue posible determinar el origen de datos de las actividades.');
+    }
   }
 
   /** Abre el detalle cuando la tabla emite la acción de la fila. */
   protected handleAction(event: { id: string | number | null; actionKey: string }): void {
-    if (event.actionKey !== 'detail' || typeof event.id !== 'number') return;
-    void this.loadDetail(event.id);
+    if (event.id === null || event.id === undefined) return;
+    if (event.actionKey === 'detail') { this.openDetail(event.id); return; }
+    if (event.actionKey === 'edit' && this.source() === 'dedicated') void this.openEditForm(String(event.id));
+  }
+
+  /** Delega la lectura del detalle según el origen elegido; nunca lo cambia. */
+  protected openDetail(id: number | string): void {
+    if (this.source() === 'dedicated') { void this.loadDedicatedDetail(String(id)); return; }
+    if (typeof id === 'number') void this.loadDetail(id);
+  }
+
+  /** Cierra el panel de detalle descartando lecturas en curso. */
+  protected closeDetail(): void {
+    this.invalidateRequests();
+    this.detail.set(null);
   }
 
   protected async loadCatalogs(): Promise<void> {
+    const source = this.source();
+    if (source === 'unknown') return;
+    const dedicated = source === 'dedicated';
     try {
-      const result = await firstValueFrom(this.http.get<ApiResponse<Catalogs>>('/api/activities/catalogs', { params: { category: 'TODAS', sector: this.form.controls.sector.value } }));
+      const result = await firstValueFrom(this.http.get<ApiResponse<Catalogs>>(
+        dedicated ? `${DEDICATED}/catalogs` : '/api/activities/catalogs',
+        { params: { category: dedicated ? this.catalogCategory() : 'TODAS', sector: this.form.controls.sector.value } },
+      ));
       this.catalogs.set(result.data);
-    } catch { this.error.set('No se pudieron cargar los filtros de actividades.'); }
+    } catch {
+      this.error.set('No se pudieron cargar los filtros de actividades.');
+    }
+  }
+
+  /** Categoría de catálogo del contrato dedicado, que no acepta los valores legados. */
+  private catalogCategory(): string {
+    switch (this.form.controls.category.value) {
+      case '1': return 'DOCENCIA';
+      case '0': return 'OTRO';
+      default: return 'TODAS';
+    }
   }
 
   protected selectView(view: ActivityView, date?: string): void {
@@ -174,6 +382,7 @@ export class ActivitiesHome {
 
   protected loadActivities(): void {
     this.invalidateResults();
+    if (this.source() === 'unknown') return;
     const { date: anchor, ...filters } = this.form.getRawValue();
     const dates = calendarDates(anchor, this.view());
     if (!dates.length) {
@@ -181,16 +390,20 @@ export class ActivitiesHome {
       return;
     }
 
+    const version = this.listVersion;
+    const url = this.source() === 'dedicated' ? DEDICATED : '/api/activities';
     this.loading.set(true);
     // Cada día conserva la semántica del procedimiento legado; no se renderizan semanas parciales.
     this.listRequest = forkJoin(dates.map(date => this.http.get<ApiResponse<ActivityRow[]>>(
-      '/api/activities', { params: { date, ...filters } },
+      url, { params: { date, ...filters } },
     ).pipe(map(result => ({ date, rows: result.data }))))).subscribe({
       next: days => {
+        if (version !== this.listVersion) return;
         this.days.set(days);
         this.loading.set(false);
       },
       error: (error: unknown) => {
+        if (version !== this.listVersion) return;
         this.error.set(error instanceof HttpErrorResponse && error.status === 403
           ? 'No tienes permiso para consultar actividades.' : 'No fue posible cargar las actividades.');
         this.loading.set(false);
@@ -198,12 +411,19 @@ export class ActivitiesHome {
     });
   }
 
-  private invalidateResults(): void {
+  /** Cancela y descarta cualquier lista o detalle en curso. */
+  private invalidateRequests(): void {
     this.listRequest?.unsubscribe();
+    this.listRequest = undefined;
+    this.listVersion++;
     this.detailVersion++;
+    this.loading.set(false);
+  }
+
+  private invalidateResults(): void {
+    this.invalidateRequests();
     this.days.set([]);
     this.detail.set(null);
-    this.loading.set(false);
     this.error.set('');
   }
 
@@ -213,10 +433,202 @@ export class ActivitiesHome {
       const result = await firstValueFrom(this.http.get<ApiResponse<ActivityDetail>>(`/api/activities/${id}`));
       // Un detalle que llega tarde no reabre el panel sobre filtros ya cambiados.
       if (version !== this.detailVersion) return;
-      this.detail.set(result.data);
+      this.detail.set(legacyPanel(result.data));
     } catch {
       if (version !== this.detailVersion) return;
       this.error.set('No fue posible cargar el detalle de la actividad.');
+    }
+  }
+
+  protected async loadDedicatedDetail(id: string): Promise<void> {
+    const version = ++this.detailVersion;
+    try {
+      const detail = await this.fetchDedicatedDetail(id);
+      if (version !== this.detailVersion) return;
+      if (!detail) { this.error.set('No fue posible cargar el detalle de la actividad.'); return; }
+      this.detail.set(dedicatedPanel(detail));
+    } catch {
+      if (version !== this.detailVersion) return;
+      this.error.set('No fue posible cargar el detalle de la actividad.');
+    }
+  }
+
+  private async fetchDedicatedDetail(id: string): Promise<DedicatedActivityDetail | null> {
+    const result = await firstValueFrom(this.http.get<ApiResponse<DedicatedActivityDetail | null>>(
+      `${DEDICATED}/occurrences/${id}`));
+    return result.data ?? null;
+  }
+
+  /** Abre el alta con los valores iniciales del origen dedicado. */
+  protected openCreateForm(): void {
+    if (this.source() !== 'dedicated') return;
+    this.activityForm.enable({ emitEvent: false });
+    this.editTarget.set('');
+    this.rowVersions.set({ activity: '', occurrence: '' });
+    this.formTeaching.set(true);
+    this.formError.set('');
+    this.saving.set(false);
+    this.formMode.set('create');
+    this.activityForm.reset({
+      category: 'DOCENCIA', type: '', title: '', description: '', published: true,
+      date: this.form.controls.date.value, start: '08:00', end: '09:00', period: '', course: '', section: '',
+    }, { emitEvent: false });
+  }
+
+  /**
+   * Abre la edición con los valores y las versiones de fila que publica el detalle dedicado.
+   * La categoría persistida elige la ruta; sin clasificación no hay edición posible.
+   */
+  protected async openEditForm(id: string): Promise<void> {
+    const version = ++this.detailVersion;
+    let detail: DedicatedActivityDetail | null;
+    try {
+      detail = await this.fetchDedicatedDetail(id);
+    } catch {
+      if (version === this.detailVersion) this.error.set('No fue posible cargar el detalle de la actividad.');
+      return;
+    }
+    if (version !== this.detailVersion || detail === null) return;
+
+    const row = detail.activity;
+    if (row.category !== 'DOCENCIA' && row.category !== 'OTRO') {
+      this.error.set('No tienes permiso para editar actividades de esta categoría.');
+      return;
+    }
+    this.detail.set(dedicatedPanel(detail));
+    this.editTarget.set(id);
+    this.rowVersions.set({
+      activity: detail.activityRowVersion ?? '', occurrence: detail.occurrenceRowVersion ?? '',
+    });
+    this.formTeaching.set(row.category === 'DOCENCIA');
+    this.formError.set('');
+    this.saving.set(false);
+    this.formMode.set('edit');
+    this.activityForm.patchValue({
+      category: row.category, type: row.type, title: row.title, description: detail.description ?? '',
+      published: row.published, date: isoDate(row.date), start: row.start ?? '', end: row.end ?? '',
+      period: detail.period ?? '', course: row.course ?? '', section: row.section ?? '',
+    }, { emitEvent: false });
+    // El tipo es inmutable y la categoría la fija la ruta: ninguno se edita.
+    this.activityForm.controls.type.disable({ emitEvent: false });
+    this.activityForm.controls.category.disable({ emitEvent: false });
+  }
+
+  /** Cierra el formulario y descarta cualquier lista o detalle en curso. */
+  protected closeForm(): void {
+    this.invalidateRequests();
+    this.formMode.set('closed');
+    this.editTarget.set('');
+    this.rowVersions.set({ activity: '', occurrence: '' });
+    this.formError.set('');
+    this.saving.set(false);
+  }
+
+  protected async save(): Promise<void> {
+    const mode = this.formMode();
+    if (this.saving() || mode === 'closed') return;
+    const raw = this.activityForm.getRawValue() as ActivityFormValue;
+    const teaching = this.formTeaching();
+    if (!raw.type.trim() || !raw.title.trim() || !raw.date || !raw.start || !raw.end) {
+      this.formError.set('Completá tipo, título, fecha y horario de la actividad.');
+      return;
+    }
+    if (raw.end <= raw.start) {
+      this.formError.set('La hora de fin debe ser posterior a la hora de inicio.');
+      return;
+    }
+    if (teaching && (!raw.period.trim() || !raw.course.trim() || !raw.section.trim())) {
+      this.formError.set('Una actividad docente requiere período, curso y sección.');
+      return;
+    }
+
+    const segment = teaching ? 'teaching' : 'non-teaching';
+    this.formError.set('');
+    this.saving.set(true);
+    try {
+      if (mode === 'create') {
+        const response = await firstValueFrom(this.http.post<ApiResponse<CreateActivityResult>>(
+          `${DEDICATED}/${segment}`, this.createBody(raw, teaching)));
+        const created = response.data?.activity?.activity?.id;
+        await this.saved(raw.date, created === undefined || created === null ? '' : String(created));
+        return;
+      }
+      if (!this.editTarget()) {
+        this.saving.set(false);
+        this.formError.set('Volvé a abrir la actividad para editarla.');
+        return;
+      }
+      const target = this.editTarget();
+      await firstValueFrom(this.http.put<ApiResponse<DedicatedActivityDetail>>(
+        `${DEDICATED}/${segment}/occurrences/${target}`, this.updateBody(raw, teaching)));
+      await this.saved(raw.date, target);
+    } catch (error) {
+      this.saving.set(false);
+      this.formError.set(this.saveMessage(error, mode));
+    }
+  }
+
+  /** Cierra el formulario, refresca solo la fecha de origen y relee el detalle del mismo modo. */
+  private async saved(date: string, id: string): Promise<void> {
+    this.saving.set(false);
+    this.closeForm();
+    await this.refreshDate(date);
+    if (id) await this.loadDedicatedDetail(id);
+  }
+
+  /** Refresca solo la fecha de origen de la actividad guardada, sin recargar toda la vista. */
+  private async refreshDate(day: string): Promise<void> {
+    if (this.source() !== 'dedicated' || !day) return;
+    if (!this.days().some(item => item.date === day)) return;
+    const version = this.listVersion;
+    const { category, sector, location } = this.form.getRawValue();
+    try {
+      const result = await firstValueFrom(this.http.get<ApiResponse<ActivityRow[]>>(DEDICATED, {
+        params: { date: day, category, sector, location },
+      }));
+      if (version !== this.listVersion) return;
+      this.days.update(days => days.map(item => item.date === day ? { date: day, rows: result.data } : item));
+    } catch {
+      if (version !== this.listVersion) return;
+      this.error.set('No fue posible cargar las actividades.');
+    }
+  }
+
+  /** Cuerpo del alta: la categoría la fija la ruta y nunca se envía. */
+  private createBody(raw: ActivityFormValue, teaching: boolean): Record<string, unknown> {
+    return {
+      type: raw.type.trim(), title: raw.title.trim(), description: nullable(raw.description),
+      date: raw.date, start: raw.start, end: raw.end, published: raw.published,
+      period: teaching ? nullable(raw.period) : null,
+      courseCode: teaching ? nullable(raw.course) : null,
+      sectionCode: teaching ? nullable(raw.section) : null,
+    };
+  }
+
+  /** Cuerpo de la edición: ni la categoría ni el tipo viajan; las versiones son las del detalle. */
+  private updateBody(raw: ActivityFormValue, teaching: boolean): Record<string, unknown> {
+    const versions = this.rowVersions();
+    return {
+      title: raw.title.trim(), description: nullable(raw.description), published: raw.published,
+      date: raw.date, start: raw.start, end: raw.end,
+      period: teaching ? nullable(raw.period) : null,
+      courseCode: teaching ? nullable(raw.course) : null,
+      sectionCode: teaching ? nullable(raw.section) : null,
+      activityRowVersion: versions.activity, occurrenceRowVersion: versions.occurrence,
+    };
+  }
+
+  /** Mensaje sanitizado del guardado: nunca repite detalles internos del servidor. */
+  private saveMessage(error: unknown, mode: FormMode): string {
+    const status = error instanceof HttpErrorResponse ? error.status : 0;
+    switch (status) {
+      case 400: return 'La actividad enviada no es válida. Revisá los datos e intentá nuevamente.';
+      case 403: return mode === 'create'
+        ? 'No tienes permiso para registrar actividades de esta categoría.'
+        : 'No tienes permiso para editar actividades de esta categoría.';
+      case 404: return 'La actividad ya no existe o fue eliminada.';
+      case 409: return 'La actividad cambió desde que la abriste. Volvé a cargarla antes de editarla.';
+      default: return 'No fue posible guardar la actividad. Intentá nuevamente más tarde.';
     }
   }
 }

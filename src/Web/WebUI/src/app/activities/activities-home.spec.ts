@@ -24,19 +24,25 @@ describe('ActivitiesHome', () => {
 
   afterEach(() => controller.verify());
 
-  /** Crea la pantalla y resuelve la carga inicial de catálogos. */
-  function create(mode: 'day' | 'week' = 'day'): ComponentFixture<ActivitiesHome> {
+  /**
+   * Crea la pantalla y resuelve la sonda de origen con 404, de modo que la pantalla use
+   * el camino legado, y luego la carga inicial de catálogos legados.
+   */
+  async function create(mode: 'day' | 'week' = 'day'): Promise<ComponentFixture<ActivitiesHome>> {
     const fixture = TestBed.createComponent(ActivitiesHome);
     fixture.detectChanges();
+    controller.expectOne(request => request.url === '/api/activities/dedicated/catalogs')
+      .flush({}, { status: 404, statusText: 'Not Found' });
+    await fixture.whenStable();
     controller.expectOne(request => request.url === '/api/activities/catalogs').flush(catalogs);
     if (mode === 'day') fixture.nativeElement.querySelector('[data-view="day"]')?.click();
     fixture.detectChanges();
     return fixture;
   }
 
-  /** Envía el formulario por su evento público de Angular. */
+  /** Envía el formulario de filtros por su evento público de Angular. */
   function submit(fixture: ComponentFixture<ActivitiesHome>): void {
-    fixture.debugElement.query(By.css('form')).triggerEventHandler('ngSubmit');
+    fixture.debugElement.query(By.css('form[data-form="filters"]')).triggerEventHandler('ngSubmit');
     fixture.detectChanges();
   }
 
@@ -48,7 +54,7 @@ describe('ActivitiesHome', () => {
   }
 
   it('muestra la semana por defecto y abre la agenda del día con los mismos filtros', async () => {
-    const fixture = create('week');
+    const fixture = await create('week');
     const view = fixture.nativeElement as HTMLElement;
     expect(view.querySelector('[data-view="week"]')?.getAttribute('aria-pressed')).toBe('true');
     fixture.componentInstance.form.patchValue({ date: '2024-06-02', category: '1' });
@@ -77,7 +83,7 @@ describe('ActivitiesHome', () => {
   });
 
   it('no presenta una semana parcial como válida si falla una de sus consultas', async () => {
-    const fixture = create('week');
+    const fixture = await create('week');
     submit(fixture);
     const requests = controller.match(item => item.url === '/api/activities');
     expect(requests).toHaveLength(7);
@@ -91,7 +97,7 @@ describe('ActivitiesHome', () => {
   });
 
   it('muestra la carga, las filas y el detalle de una actividad', async () => {
-    const fixture = create();
+    const fixture = await create();
     submit(fixture);
     expect(fixture.nativeElement.querySelector('p[role="status"]')?.textContent).toContain('Cargando actividades');
 
@@ -115,7 +121,7 @@ describe('ActivitiesHome', () => {
   });
 
   it('informa cuando el día no tiene actividades', async () => {
-    const fixture = create();
+    const fixture = await create();
     submit(fixture);
     answer(fixture, emptyPage);
     await fixture.whenStable();
@@ -124,7 +130,7 @@ describe('ActivitiesHome', () => {
   });
 
   it('muestra un error sanitizado sin exponer detalles internos', async () => {
-    const fixture = create();
+    const fixture = await create();
     submit(fixture);
     answer(fixture, { detail: 'sql secreto' }, 503);
     await fixture.whenStable();
@@ -135,7 +141,7 @@ describe('ActivitiesHome', () => {
   });
 
   it('distingue la falta de permiso de consulta', async () => {
-    const fixture = create();
+    const fixture = await create();
     submit(fixture);
     answer(fixture, {}, 403);
     await fixture.whenStable();
@@ -145,7 +151,7 @@ describe('ActivitiesHome', () => {
   });
 
   it('descarta una respuesta anterior cuando cambian los filtros', async () => {
-    const fixture = create();
+    const fixture = await create();
     submit(fixture);
     const previous = controller.expectOne(request => request.url === '/api/activities');
     const date = fixture.nativeElement.querySelector('#activity-date') as HTMLInputElement;
