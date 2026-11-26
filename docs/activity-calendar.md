@@ -118,6 +118,6 @@ Las pruebas automatizadas usan un adaptador simulado y un servidor de identidad 
 ## Pendiente
 
 - Contraste con datos reales de SAD en una muestra aprobada.
-- Búsqueda en pantalla y ordenamiento por columna del calendario legado, aún no migrados.
+- Búsqueda en pantalla y ordenamiento por columna: migrados en el modo dedicado de la pantalla, resueltos en el cliente sobre las filas ya cargadas, sin nuevas peticiones ni permisos. El modo legado conserva su comportamiento anterior.
 - Creación, edición, recurrencia, suspensión, eliminación y asignación de salas.
 - Auditoría e integraciones de correo y reservas.

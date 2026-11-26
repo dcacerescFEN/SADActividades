@@ -1,10 +1,15 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { NgSelectModule } from '@ng-select/ng-select';
-import { firstValueFrom, forkJoin, map, type Subscription } from 'rxjs';
+import { debounceTime, firstValueFrom, forkJoin, map, type Subscription } from 'rxjs';
 import { Table, type TableAction, type TableColumn } from '../shared/components/table';
+import {
+  SEARCH_DEBOUNCE_MS, filterActivities, normalizeText, sortActivities, type ActivitySortDirection,
+  type ActivitySortKey,
+} from './activity-search-sort';
 
 interface ApiResponse<T> { success: boolean; message: string; data: T; }
 interface Option { value: string; text: string; }
@@ -173,13 +178,24 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
         <button type="submit" class="btn-search" [disabled]="loading()">{{ loading() ? 'Cargando…' : 'Consultar' }}</button>
       </form>
     </section>
+    @if (isDedicated()) {
+      <section class="form-section" aria-labelledby="browse-heading">
+        <h2 id="browse-heading" class="section-title">Buscar y ordenar</h2>
+        <div class="browse-grid">
+          <div class="form-floating"><input id="activity-search" class="form-control" type="text" placeholder="Buscar" [formControl]="viewForm.controls.term" aria-describedby="activity-match-status"><label for="activity-search">Buscar actividad</label></div>
+          <div class="ng-select-container-custom"><label class="floating-label" for="activity-sort">Ordenar por</label><ng-select id="activity-sort" class="ng-select-custom" [formControl]="viewForm.controls.sort" [items]="sortOptions" bindLabel="text" bindValue="value" [searchable]="true" [clearable]="false" appendTo="body" /></div>
+          <button type="button" class="btn btn-clear" data-action="sort-direction" [attr.data-sort-direction]="sortDirection()" [attr.title]="sortDirectionLabel()" [attr.aria-label]="sortDirectionLabel()" (click)="toggleSortDirection()"><i class="bi" [class]="'bi ' + sortDirectionIcon()" aria-hidden="true"></i></button>
+        </div>
+        <p id="activity-match-status" class="small text-body-secondary mt-2 mb-0" role="status" data-match-status>{{ matchStatus() }}</p>
+      </section>
+    }
     @if (loading()) { <p role="status">Cargando actividades…</p> }
     @if (error()) { <div role="alert" class="alert">{{ error() }}</div> }
     @if (view() === 'week' && days().length) {
       <section class="form-section" aria-labelledby="week-heading">
         <h2 id="week-heading" class="section-title">Actividades de la semana</h2>
         <div class="week-grid">
-          @for (day of days(); track day.date) {
+          @for (day of visibleDays(); track day.date) {
             <article class="week-day border rounded p-2">
               <h3 class="h6">
                 <button type="button" class="btn btn-link p-0 text-start" (click)="selectView('day', day.date)">
@@ -199,11 +215,14 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
             </article>
           }
         </div>
-        <p class="mt-3 mb-0">Total: {{ weeklyTotal() }}</p>
+        <p class="mt-3 mb-0" data-counters>{{ weekCounter() }}</p>
+        @if (searchFilteredOut()) { <p class="mb-0" role="status" data-search-empty>Ninguna actividad de la semana coincide con la búsqueda.</p> }
       </section>
     } @else if (view() === 'day' && days().length) {
-      @if (days()[0].rows.length) {
-        <section class="form-section"><h2 class="section-title">Actividades del día</h2><app-table [rows]="days()[0].rows" [columns]="columns()" (actionEvent)="handleAction($event)" /><p>Total: {{ days()[0].rows.length }}</p></section>
+      @if (visibleDays()[0].rows.length) {
+        <section class="form-section"><h2 class="section-title">Actividades del día</h2><app-table [rows]="visibleDays()[0].rows" [columns]="columns()" (actionEvent)="handleAction($event)" /><p data-counters>{{ dayCounter() }}</p></section>
+      } @else if (days()[0].rows.length) {
+        <section class="form-section"><h2 class="section-title">Actividades del día</h2><p role="status" data-search-empty>Ninguna actividad coincide con la búsqueda.</p><p data-counters>{{ dayCounter() }}</p></section>
       } @else { <p role="status">No hay actividades para este día.</p> }
     }
     @if (detail(); as item) { <aside class="detail-panel" aria-label="Detalle de actividad"><h2>{{ item.title }}</h2><p>{{ item.description || 'Sin descripción.' }}</p><dl><dt>Tipo</dt><dd>{{ item.type }}</dd><dt>Curso</dt><dd>{{ item.courseCode || '—' }} {{ item.section }}</dd><dt>Fecha y hora</dt><dd>{{ item.date || '—' }} {{ item.start || '' }}–{{ item.end || '' }}</dd><dt>Ubicación</dt><dd>{{ item.rooms || '—' }}</dd><dt>Publicada</dt><dd>{{ item.published ? 'Sí' : 'No' }}</dd></dl><button type="button" class="btn btn-clear" (click)="closeDetail()">Cerrar</button></aside> }
@@ -214,16 +233,22 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
     .activity-form-wide{grid-column:1/-1}
     .activity-form-wide textarea{min-height:7rem}
     .activity-form-check{align-self:end;padding-bottom:.9rem;margin-bottom:0}
+    .browse-grid{display:grid;grid-template-columns:minmax(14rem,2fr) minmax(12rem,1fr) auto;gap:1rem;align-items:end}
     .week-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.5rem}
     .week-day{overflow-wrap:anywhere}
     .detail-panel{margin-top:1rem;padding:1rem;background:#fff;border:1px solid #ccd7e5}
-    @media(max-width:900px){.filters-grid{grid-template-columns:1fr}.activity-form-grid{grid-template-columns:1fr}.week-grid{grid-template-columns:repeat(auto-fit,minmax(10rem,1fr))}}
+    @media(max-width:900px){.filters-grid{grid-template-columns:1fr}.browse-grid{grid-template-columns:1fr}.activity-form-grid{grid-template-columns:1fr}.week-grid{grid-template-columns:repeat(auto-fit,minmax(10rem,1fr))}}
   `,
 })
 export class ActivitiesHome {
   private readonly http = inject(HttpClient);
   readonly form = inject(FormBuilder).nonNullable.group({
     date: new Date().toISOString().slice(0, 10), category: '-100', sector: 'TODOS', location: 'TODAS',
+  });
+  // Controles del modo dedicado: buscar y ordenar solo sobre las filas ya cargadas.
+  readonly viewForm = inject(FormBuilder).nonNullable.group({
+    term: '',
+    sort: 'start' as ActivitySortKey,
   });
   // Campos del alta y la edición de ensayo; la categoría solo elige la ruta y nunca viaja en el cuerpo.
   readonly activityForm = inject(FormBuilder).nonNullable.group({
@@ -287,6 +312,14 @@ export class ActivitiesHome {
     }];
   });
   protected readonly catalogs = signal<Catalogs>({ categories: [{ value: '-100', text: 'Todas' }, { value: '1', text: 'Docentes' }, { value: '0', text: 'No docentes' }], types: [], sectors: [{ value: 'TODOS', text: 'Todos' }], locations: [{ value: 'TODAS', text: 'Todas' }] });
+  protected readonly sortOptions: Option[] = [
+    { value: 'start', text: 'Hora de inicio' },
+    { value: 'title', text: 'Actividad' },
+    { value: 'type', text: 'Tipo' },
+    { value: 'category', text: 'Categoría' },
+    { value: 'course', text: 'Curso' },
+    { value: 'end', text: 'Hora de fin' },
+  ];
   protected readonly source = signal<ActivitySource>('unknown');
   protected readonly writeCapability = signal<WriteCapability>('unknown');
   protected readonly canCreate = computed(() => this.source() === 'dedicated'
@@ -294,6 +327,44 @@ export class ActivitiesHome {
   protected readonly view = signal<ActivityView>('week');
   protected readonly days = signal<ActivityDay[]>([]);
   protected readonly weeklyTotal = computed(() => this.days().reduce((total, day) => total + day.rows.length, 0));
+  // Búsqueda y ordenamiento elegidos por el operador; solo el modo dedicado los aplica.
+  protected readonly searchTerm = signal('');
+  protected readonly sortKey = signal<ActivitySortKey>('start');
+  protected readonly sortDirection = signal<ActivitySortDirection>('asc');
+  protected readonly isDedicated = computed(() => this.source() === 'dedicated');
+  /**
+   * Días que la pantalla muestra: en el origen dedicado se filtran y ordenan las filas ya
+   * cargadas; el modo legado conserva exactamente las filas y el orden del servidor.
+   */
+  protected readonly visibleDays = computed<ActivityDay[]>(() => {
+    if (!this.isDedicated()) return this.days();
+    const term = this.searchTerm();
+    const key = this.sortKey();
+    const direction = this.sortDirection();
+    return this.days().map(day => ({
+      date: day.date,
+      rows: [...sortActivities(filterActivities(day.rows, term), key, direction)],
+    }));
+  });
+  protected readonly totalMatching = computed(
+    () => this.visibleDays().reduce((total, day) => total + day.rows.length, 0));
+  /** Conteo de coincidencias anunciado a lectores de pantalla. */
+  protected readonly matchStatus = computed(
+    () => `Mostrando ${this.totalMatching()} de ${this.weeklyTotal()} actividades cargadas.`);
+  protected readonly sortDirectionLabel = computed(() => {
+    const column = this.sortOptions.find(option => option.value === this.sortKey())?.text ?? 'Hora de inicio';
+    return `Orden ${this.sortDirection() === 'asc' ? 'ascendente' : 'descendente'} por ${column}`;
+  });
+  protected readonly sortDirectionIcon = computed(
+    () => this.sortDirection() === 'asc' ? 'bi-sort-up' : 'bi-sort-down');
+  protected readonly searchFilteredOut = computed(() => this.isDedicated() && normalizeText(this.searchTerm()) !== ''
+    && this.weeklyTotal() > 0 && this.totalMatching() === 0);
+  protected readonly weekCounter = computed(() => this.isDedicated()
+    ? `Total: ${this.weeklyTotal()} · Coincidencias: ${this.totalMatching()}`
+    : `Total: ${this.weeklyTotal()}`);
+  protected readonly dayCounter = computed(() => this.isDedicated()
+    ? `Total: ${this.days()[0]?.rows.length ?? 0} · Coincidencias: ${this.visibleDays()[0]?.rows.length ?? 0}`
+    : `Total: ${this.days()[0]?.rows.length ?? 0}`);
   protected readonly detail = signal<DetailPanel | null>(null);
   protected readonly loading = signal(false);
   protected readonly error = signal('');
@@ -310,6 +381,11 @@ export class ActivitiesHome {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.invalidateResults());
+    // La búsqueda se aplica una sola vez por ráfaga de teclas y nunca emite peticiones.
+    this.viewForm.controls.term.valueChanges.pipe(debounceTime(SEARCH_DEBOUNCE_MS), takeUntilDestroyed())
+      .subscribe(term => this.searchTerm.set(term));
+    this.viewForm.controls.sort.valueChanges.pipe(takeUntilDestroyed())
+      .subscribe(key => this.sortKey.set(key));
     // Cambiar los filtros invalida filas, detalle y cualquier respuesta en curso.
     this.form.valueChanges.subscribe(() => this.invalidateResults());
     // Las ubicaciones dependen del sector elegido, igual que en el calendario legado.
@@ -421,6 +497,11 @@ export class ActivitiesHome {
     }
   }
 
+  /** Invierte el sentido del ordenamiento sin volver a consultar el calendario. */
+  protected toggleSortDirection(): void {
+    this.sortDirection.update(direction => direction === 'asc' ? 'desc' : 'asc');
+  }
+
   protected selectView(view: ActivityView, date?: string): void {
     if (this.view() === view) return;
     const reload = this.loading() || this.days().length > 0;
@@ -474,6 +555,19 @@ export class ActivitiesHome {
     this.days.set([]);
     this.detail.set(null);
     this.error.set('');
+    this.resetBrowse();
+  }
+
+  /**
+   * Los filtros y el origen mandan: la búsqueda y el orden vuelven a su estado inicial. El
+   * control de texto emite para que una ráfaga pendiente no reviva una búsqueda ya descartada.
+   */
+  private resetBrowse(): void {
+    this.searchTerm.set('');
+    this.sortKey.set('start');
+    this.sortDirection.set('asc');
+    this.viewForm.controls.sort.setValue('start');
+    this.viewForm.controls.term.setValue('');
   }
 
   protected async loadDetail(id: number): Promise<void> {
