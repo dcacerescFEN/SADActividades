@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Claims;
+using Application.Activities.Commands.ChangeActivitySuspension;
 using Application.Activities.Commands.CreateActivity;
 using Application.Activities.Commands.UpdateActivity;
 using Application.Activities.Queries.GetActivities;
@@ -26,6 +27,8 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
         MapCreate(app, "non-teaching", Permission.CREATE_NON_TEACHING_ACTIVITY, false);
         MapUpdate(app, "teaching", Permission.EDIT_TEACHING_ACTIVITY, true);
         MapUpdate(app, "non-teaching", Permission.EDIT_NON_TEACHING_ACTIVITY, false);
+        MapSuspension(app, "teaching", Permission.EDIT_TEACHING_ACTIVITY_SUSPENSION_STATE, true);
+        MapSuspension(app, "non-teaching", Permission.EDIT_NON_TEACHING_ACTIVITY_SUSPENSION_STATE, false);
     }
 
     private static void MapCreate(IEndpointRouteBuilder app, string segment, string permission, bool isTeaching)
@@ -128,6 +131,47 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
           .WithTags("Actividades (ensayo)");
     }
 
+    private static void MapSuspension(IEndpointRouteBuilder app, string segment, string permission, bool isTeaching)
+    {
+        app.MapPost("/api/activities/dedicated/" + segment + "/occurrences/{id:long}/suspension", async (long id,
+            SuspensionPayload? payload, ClaimsPrincipal user, IRequestDispatcher dispatcher, CancellationToken ct) =>
+        {
+            if (payload is null || id <= 0 || payload.Suspended is null)
+                return Results.BadRequest(new { title = "El cambio de suspensión enviado no es válido." });
+            var actor = user.Identity?.Name ?? user.FindFirst("preferred_username")?.Value ?? user.FindFirst("sub")?.Value;
+            if (string.IsNullOrWhiteSpace(actor) || actor.Length > 256)
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden,
+                    title: "La sesión no permite identificar al usuario que cambia la suspensión.");
+            // Las dos versiones se validan antes de leer la base, igual que en la edición.
+            if (!RowVersion(payload.ActivityRowVersion, out var activityVersion)
+                || !RowVersion(payload.OccurrenceRowVersion, out var occurrenceVersion))
+                return Results.BadRequest(new { title = "La versión de la actividad enviada no es válida." });
+            try
+            {
+                var result = await dispatcher.Send(new ChangeActivitySuspension(id, isTeaching, payload.Suspended.Value,
+                    activityVersion, occurrenceVersion, actor), ct);
+                // El cuerpo conserva el envelope compartido, igual que las consultas, el alta y la edición.
+                return result.Data!.Outcome switch
+                {
+                    // Suspendida o reactivada, y sin cambio, responden el mismo envelope con el detalle.
+                    ChangeActivitySuspensionOutcome.Updated or ChangeActivitySuspensionOutcome.Unchanged => Results.Ok(result),
+                    ChangeActivitySuspensionOutcome.NotFound => Results.NotFound(),
+                    ChangeActivitySuspensionOutcome.CategoryMismatch => Results.Problem(
+                        statusCode: StatusCodes.Status403Forbidden,
+                        title: "La categoría persistida de la actividad no corresponde a la ruta solicitada."),
+                    ChangeActivitySuspensionOutcome.StaleVersion => Results.Problem(
+                        statusCode: StatusCodes.Status409Conflict,
+                        title: "La actividad cambió desde su lectura; vuelva a cargarla antes de cambiar la suspensión."),
+                    _ => Results.BadRequest(new { title = "El cambio de suspensión de la actividad no es válido." }),
+                };
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "El cambio de suspensión de actividades no está disponible."); }
+        }).RequireAuthorization(Permission.ACTIVITY_ACCESS, permission)
+          .WithTags("Actividades (ensayo)");
+    }
+
     private static string? ValidateUpdate(UpdateActivityPayload payload, bool isTeaching)
     {
         if (string.IsNullOrWhiteSpace(payload.Title) || payload.Title.Trim().Length > 200) return "El título de la actividad no es válido.";
@@ -180,4 +224,7 @@ public sealed class DedicatedActivityWriteEndpoints : IEndpoint
     internal sealed record UpdateActivityPayload(string? Title, string? Description, bool Published, string? Date,
         string? Start, string? End, string? Period, string? CourseCode, string? SectionCode,
         string? ActivityRowVersion, string? OccurrenceRowVersion);
+
+    // Solo el estado solicitado y las dos versiones leídas: la categoría la fija la ruta.
+    internal sealed record SuspensionPayload(bool? Suspended, string? ActivityRowVersion, string? OccurrenceRowVersion);
 }

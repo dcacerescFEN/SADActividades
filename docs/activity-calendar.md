@@ -1,6 +1,6 @@
 # Calendario de Actividades (solo lectura)
 
-Este documento describe la primera migración funcional de la pestaña Actividades: consulta del calendario diario heredado de `SAD/Actividades/default.aspx`. No incluye creación, edición, eliminación, suspensión, asignación de salas ni notificaciones.
+Este documento describe la primera migración funcional de la pestaña Actividades: consulta del calendario diario heredado de `SAD/Actividades/default.aspx`. Incluye la consulta y, en el modo dedicado de ensayo, el alta con recurrencia, la edición y el cambio de suspensión por ocurrencia. No incluye eliminación, asignación de salas ni notificaciones.
 
 ## Alcance
 
@@ -74,6 +74,18 @@ La categoría persistida decide primero: si no coincide con la ruta, o si la fil
 Concurrencia: el cliente envía `activityRowVersion` y `occurrenceRowVersion` en base64 de ocho bytes, tomados de la última lectura del detalle. Si alguna de las dos versiones difiere de la almacenada, o si la fila cambia entre la lectura y la escritura, la edición responde `409` sin escribir; el detalle actualizado que devuelve un `200` trae las versiones nuevas para la edición siguiente. Una fecha u hora inválida, una descripción de más de 1000 caracteres o una versión mal formada responden `400` sin leer datos; curso desconocido o distinto `400`; ocurrencia inexistente o eliminada `404`; fallo de almacenamiento `503` sanitizado; éxito `200` con el envelope compartido y el detalle actualizado.
 
 La edición siempre alcanza **una sola ocurrencia**, incluso si fue creada dentro de una serie semanal: la ruta recibe el identificador de la ocurrencia, y el resto de la serie y su actividad permanecen intactos. Para modificar otra ocurrencia se edita su propio identificador, tomado de `occurrenceIds` o del calendario.
+
+## Suspensión de ensayo
+
+Con los mismos dos interruptores se habilitan `POST /api/activities/dedicated/teaching/occurrences/{id}/suspension` y `POST /api/activities/dedicated/non-teaching/occurrences/{id}/suspension`. Cada ruta exige el acceso al módulo y su permiso de suspensión (`ACTIVITY_EDIT_TEACHING_ACTIVITY_SUSPENSION_STATE` o `ACTIVITY_EDIT_NON_TEACHING_ACTIVITY_SUSPENSION_STATE`); el cuerpo no puede declarar la categoría.
+
+El cuerpo lleva solo `suspended` (`true` suspende, `false` reactiva) y las dos versiones de fila en base64 de ocho bytes que exige la edición. La categoría persistida decide primero: si no coincide con la ruta, o si la fila todavía no está clasificada, responde `403` y no se escribe nada. Después de la categoría, una versión distinta de la leída responde `409` sin escribir; un `200` devuelve el detalle actualizado con las versiones nuevas.
+
+El cambio alcanza **una sola ocurrencia**, igual que la edición: la actividad, el curso, las salas, los profesores y el resto de la serie permanecen intactos. Solo se modifican la bandera de suspensión de la ocurrencia y una única auditoría (`suspension` al suspender, `reactivacion` al reactivar), confirmadas en la misma transacción; el actor proviene de la sesión autenticada.
+
+Repetir el estado vigente no escribe ni audita: responde `200` informando que no hubo cambio, para que un doble clic no ensucie la auditoría. Una ocurrencia inexistente o eliminada lógicamente responde `404`. Entrada inválida o versiones mal formadas responden `400` sin leer datos, y un fallo de almacenamiento responde `503` sanitizado.
+
+El aviso a aulas y reservas externas que el sistema legado envía al suspender **no** forma parte de esta subetapa: queda para la integración de notificaciones.
 
 ## Adaptadores de datos
 
