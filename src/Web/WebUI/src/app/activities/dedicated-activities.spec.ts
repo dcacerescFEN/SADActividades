@@ -1,39 +1,14 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ActivitiesHome } from './activities-home';
-
-const legacyCatalogs = { success: true, message: '', data: {
-  categories: [{ value: '-100', text: 'Todas' }], types: [{ value: 'SEMINARIO', text: 'SEMINARIO' }],
-  sectors: [{ value: 'TODOS', text: 'Todos' }], locations: [{ value: 'TODAS', text: 'Todas' }],
-} };
-const dedicatedCatalogs = { success: true, message: '', data: {
-  categories: [{ value: '1', text: 'Docentes' }, { value: '0', text: 'No docentes' }, { value: '-100', text: 'Todas' }],
-  types: [{ value: 'SEMINARIO', text: 'SEMINARIO' }, { value: 'CLASE', text: 'CLASE' }],
-  sectors: [{ value: 'TODOS', text: 'Todos' }, { value: 'TORRE', text: 'TORRE' }],
-  locations: [{ value: 'TODAS', text: 'Todas' }, { value: 'A1', text: 'A1' }],
-} };
-const legacyRow = { id: 7, title: 'Seminario', course: null, professor: 'Ana', category: 'DOCENCIA', type: 'SEMINARIO',
-  date: '02/05/2024', start: '09:00', end: '10:00', rooms: 'Sala 1', published: true, suspended: false };
-const legacyDetail = { id: 7, title: 'Seminario', description: 'Descripción legada', courseCode: '', section: '',
-  module: '', period: '', type: 'SEMINARIO', date: '02/05/2024', start: '09:00', end: '10:00', rooms: 'Sala 1',
-  published: true };
-const dedicatedRow = { id: '7', legacyFolio: 120, title: 'Seminario', type: 'SEMINARIO', category: 'DOCENCIA',
-  course: 'ICI', section: '1', date: '02/05/2024', start: '09:00', end: '10:00', rooms: 'Sala 1', published: true,
-  suspended: false };
-const activityVersion = 'YWN0aXZpdHkx';
-const occurrenceVersion = 'b2NjdXJyZW5jZTE=';
-const dedicatedDetail = { activity: dedicatedRow, description: 'Descripción dedicada', period: '2024',
-  activityRowVersion: activityVersion, occurrenceRowVersion: occurrenceVersion };
-const day = '2024-05-02';
-const envelope = (data: unknown) => ({ success: true, message: '', data });
-
-/** Rutas legadas: nunca deben usarse cuando la pantalla eligió el origen dedicado. */
-function isLegacy(url: string): boolean {
-  return url === '/api/activities' || (url.startsWith('/api/activities/') && !url.startsWith('/api/activities/dedicated'));
-}
+import { Table } from '../shared/components/table';
+import {
+  activityVersion, day, dedicated, dedicatedCatalogs, dedicatedDetail, dedicatedRow, envelope, expectNoLegacy,
+  legacy, legacyDetail, legacyRow, loadDay, occurrenceVersion, settle, submit,
+} from './activities-test-helpers';
 
 describe('ActivitiesHome en modo dedicado', () => {
   let controller: HttpTestingController;
@@ -45,73 +20,8 @@ describe('ActivitiesHome en modo dedicado', () => {
 
   afterEach(() => controller.verify());
 
-  /** Crea la pantalla sin resolver la sonda de origen. */
-  function open(): ComponentFixture<ActivitiesHome> {
-    const fixture = TestBed.createComponent(ActivitiesHome);
-    fixture.detectChanges();
-    return fixture;
-  }
-
-  /**
-   * Deja correr las promesas encadenadas de la pantalla: cada lectura resuelve un observable
-   * y la continuación de la cadena corre en microtareas posteriores.
-   */
-  async function settle(fixture: ComponentFixture<ActivitiesHome>): Promise<void> {
-    await new Promise<void>(resolve => { setTimeout(() => resolve(), 0); });
-    fixture.detectChanges();
-  }
-
-  /** Responde la sonda de origen con el estado indicado. */
-  function probe(fixture: ComponentFixture<ActivitiesHome>, status = 200): void {
-    controller.expectOne(request => request.url === '/api/activities/dedicated/catalogs').flush(
-      status === 200 ? dedicatedCatalogs : {},
-      { status, statusText: status === 200 ? 'OK' : 'Not Found' },
-    );
-    fixture.detectChanges();
-  }
-
-  /** Crea la pantalla y deja resuelta la sonda dedicada. */
-  async function dedicated(): Promise<ComponentFixture<ActivitiesHome>> {
-    const fixture = open();
-    probe(fixture);
-    await settle(fixture);
-    return fixture;
-  }
-
-  /** Crea la pantalla y resuelve la sonda con 404 más los catálogos legados. */
-  async function legacy(): Promise<ComponentFixture<ActivitiesHome>> {
-    const fixture = open();
-    probe(fixture, 404);
-    await settle(fixture);
-    controller.expectOne(request => request.url === '/api/activities/catalogs').flush(legacyCatalogs);
-    await settle(fixture);
-    return fixture;
-  }
-
-  /** Envía un formulario por su evento público de Angular. */
-  function submit(fixture: ComponentFixture<ActivitiesHome>, form: 'filters' | 'activity'): void {
-    fixture.debugElement.query(By.css(`form[data-form="${form}"]`)).triggerEventHandler('ngSubmit');
-    fixture.detectChanges();
-  }
-
-  /** Consulta la agenda del día indicada y responde con las filas recibidas. */
-  async function loadDay(fixture: ComponentFixture<ActivitiesHome>, url: string, rows: object[]): Promise<void> {
-    fixture.componentInstance.form.patchValue({ date: day });
-    (fixture.nativeElement.querySelector('[data-view="day"]') as HTMLButtonElement).click();
-    fixture.detectChanges();
-    submit(fixture, 'filters');
-    controller.expectOne(request => request.url === url && request.params.get('date') === day)
-      .flush(envelope(rows));
-    await settle(fixture);
-  }
-
-  /** Comprueba que no haya quedado abierta ninguna petición legada. */
-  function expectNoLegacy(): void {
-    controller.expectNone(request => isLegacy(request.url));
-  }
-
   it('detecta el modo dedicado y consulta el calendario, el contador y el detalle dedicados', async () => {
-    const fixture = await dedicated();
+    const fixture = await dedicated(controller);
     const view = fixture.nativeElement as HTMLElement;
     expect(view.querySelector('[data-action="create"]')).not.toBeNull();
 
@@ -144,13 +54,58 @@ describe('ActivitiesHome en modo dedicado', () => {
     expect(filters.request.params.get('category')).toBe('TODAS');
     filters.flush(dedicatedCatalogs);
     await settle(fixture);
-    expectNoLegacy();
+    expectNoLegacy(controller);
+  });
+
+  // FALLABA antes del arreglo: la pantalla mostraba el alta con las lecturas habilitadas
+  // aunque la ruta de escritura respondiera 404.
+  it('oculta el alta cuando las escrituras están deshabilitadas sin culpar a los permisos', async () => {
+    const fixture = await dedicated(controller, 404);
+    const view = fixture.nativeElement as HTMLElement;
+
+    expect(view.querySelector('[data-action="create"]')).toBeNull();
+    expect(view.textContent).not.toContain('permiso para registrar actividades');
+    // Una sola sonda por sesión de pantalla y ninguna lectura lista asociada.
+    controller.expectNone(request => request.url === '/api/activities/dedicated');
+    expectNoLegacy(controller);
+  });
+
+  // FALLABA antes del arreglo: la fila sin clasificación ofrecía una edición que ninguna
+  // ruta autoriza.
+  it('no ofrece la edición de una fila sin clasificación verificada', async () => {
+    const fixture = await dedicated(controller);
+    const view = fixture.nativeElement as HTMLElement;
+    await loadDay(controller, fixture, '/api/activities/dedicated',
+      [{ ...dedicatedRow, id: '8', title: 'Sin clasificar', category: 'SIN_CLASIFICAR' }]);
+
+    expect(view.querySelector('[aria-label="Editar Sin clasificar"]')).toBeNull();
+    expect(view.querySelector('[aria-label="Ver detalle de Sin clasificar"]')).not.toBeNull();
+  });
+
+  it('explica la falta de clasificación si la edición se alcanza igual', async () => {
+    const fixture = await dedicated(controller);
+    const view = fixture.nativeElement as HTMLElement;
+    await loadDay(controller, fixture, '/api/activities/dedicated',
+      [{ ...dedicatedRow, id: '8', title: 'Sin clasificar', category: 'SIN_CLASIFICAR' }]);
+
+    // La acción no se ofrece; si igual se dispara, el mensaje no culpa a los permisos.
+    const table = fixture.debugElement.query(By.directive(Table)).componentInstance as Table;
+    table.actionEvent.emit({ id: '8', actionKey: 'edit' });
+    controller.expectOne('/api/activities/dedicated/occurrences/8').flush(envelope({
+      ...dedicatedDetail,
+      activity: { ...dedicatedRow, id: '8', title: 'Sin clasificar', category: 'SIN_CLASIFICAR' },
+    }));
+    await settle(fixture);
+
+    expect(view.querySelector('[role="alert"]')?.textContent).toContain('no tiene una clasificación verificada');
+    expect(view.querySelector('[role="alert"]')?.textContent).not.toContain('permiso');
+    expect(view.querySelector('form[data-form="activity"]')).toBeNull();
   });
 
   it('descarta un detalle en curso al cerrar el formulario', async () => {
-    const fixture = await dedicated();
+    const fixture = await dedicated(controller);
     const view = fixture.nativeElement as HTMLElement;
-    await loadDay(fixture, '/api/activities/dedicated', [dedicatedRow]);
+    await loadDay(controller, fixture, '/api/activities/dedicated', [dedicatedRow]);
 
     (view.querySelector('[aria-label="Ver detalle de Seminario"]') as HTMLButtonElement).click();
     const pending = controller.expectOne('/api/activities/dedicated/occurrences/7');
@@ -166,7 +121,7 @@ describe('ActivitiesHome en modo dedicado', () => {
   });
 
   it('renderiza la semana dedicada y su contador', async () => {
-    const fixture = await dedicated();
+    const fixture = await dedicated(controller);
     const view = fixture.nativeElement as HTMLElement;
     fixture.componentInstance.form.patchValue({ date: day });
     submit(fixture, 'filters');
@@ -180,15 +135,15 @@ describe('ActivitiesHome en modo dedicado', () => {
     expect(view.querySelector('time[datetime="2024-05-02"]')?.closest('article')?.textContent)
       .toContain('Seminario');
     expect(view.textContent).toContain('Total: 1');
-    expectNoLegacy();
+    expectNoLegacy(controller);
   });
 
   it('conserva el camino legado cuando la sonda responde 404', async () => {
-    const fixture = await legacy();
+    const fixture = await legacy(controller);
     const view = fixture.nativeElement as HTMLElement;
     expect(view.querySelector('[data-action="create"]')).toBeNull();
 
-    await loadDay(fixture, '/api/activities', [legacyRow]);
+    await loadDay(controller, fixture, '/api/activities', [legacyRow]);
     expect(view.querySelector('app-table')?.textContent).toContain('Seminario');
 
     (view.querySelector('[aria-label="Ver detalle de Seminario"]') as HTMLButtonElement).click();
@@ -199,9 +154,9 @@ describe('ActivitiesHome en modo dedicado', () => {
   });
 
   it('crea por la ruta docente sin enviar categoría y refresca solo la fecha de origen', async () => {
-    const fixture = await dedicated();
+    const fixture = await dedicated(controller);
     const view = fixture.nativeElement as HTMLElement;
-    await loadDay(fixture, '/api/activities/dedicated', [dedicatedRow]);
+    await loadDay(controller, fixture, '/api/activities/dedicated', [dedicatedRow]);
 
     (view.querySelector('[data-action="create"]') as HTMLButtonElement).click();
     fixture.detectChanges();
@@ -237,13 +192,13 @@ describe('ActivitiesHome en modo dedicado', () => {
 
     expect(view.querySelector('form[data-form="activity"]')).toBeNull();
     expect(view.querySelector('app-table')?.textContent).toContain('Nueva actividad');
-    expectNoLegacy();
+    expectNoLegacy(controller);
   });
 
   it('edita con las versiones del detalle y la segunda edición usa las nuevas', async () => {
-    const fixture = await dedicated();
+    const fixture = await dedicated(controller);
     const view = fixture.nativeElement as HTMLElement;
-    await loadDay(fixture, '/api/activities/dedicated', [dedicatedRow]);
+    await loadDay(controller, fixture, '/api/activities/dedicated', [dedicatedRow]);
     const form = fixture.componentInstance.activityForm;
 
     (view.querySelector('[aria-label="Editar Seminario"]') as HTMLButtonElement).click();
@@ -292,13 +247,13 @@ describe('ActivitiesHome en modo dedicado', () => {
     await settle(fixture);
     controller.expectOne('/api/activities/dedicated/occurrences/7').flush(envelope(dedicatedDetail));
     await settle(fixture);
-    expectNoLegacy();
+    expectNoLegacy(controller);
   });
 
   it('pide recargar la actividad cuando la edición responde 409', async () => {
-    const fixture = await dedicated();
+    const fixture = await dedicated(controller);
     const view = fixture.nativeElement as HTMLElement;
-    await loadDay(fixture, '/api/activities/dedicated', [dedicatedRow]);
+    await loadDay(controller, fixture, '/api/activities/dedicated', [dedicatedRow]);
 
     (view.querySelector('[aria-label="Editar Seminario"]') as HTMLButtonElement).click();
     controller.expectOne('/api/activities/dedicated/occurrences/7').flush(envelope(dedicatedDetail));
@@ -318,9 +273,9 @@ describe('ActivitiesHome en modo dedicado', () => {
   });
 
   it('conserva los valores y muestra un mensaje sanitizado cuando el alta responde 400', async () => {
-    const fixture = await dedicated();
+    const fixture = await dedicated(controller);
     const view = fixture.nativeElement as HTMLElement;
-    await loadDay(fixture, '/api/activities/dedicated', [dedicatedRow]);
+    await loadDay(controller, fixture, '/api/activities/dedicated', [dedicatedRow]);
 
     (view.querySelector('[data-action="create"]') as HTMLButtonElement).click();
     fixture.detectChanges();
@@ -344,7 +299,7 @@ describe('ActivitiesHome en modo dedicado', () => {
   });
 
   it('no cae al legado cuando la consulta dedicada falla', async () => {
-    const fixture = await dedicated();
+    const fixture = await dedicated(controller);
     const view = fixture.nativeElement as HTMLElement;
     fixture.componentInstance.form.patchValue({ date: day });
     (view.querySelector('[data-view="day"]') as HTMLButtonElement).click();
@@ -358,6 +313,6 @@ describe('ActivitiesHome en modo dedicado', () => {
 
     expect(view.querySelector('[role="alert"]')?.textContent).toContain('No fue posible cargar las actividades.');
     expect(view.textContent).not.toContain('catálogo de pruebas');
-    expectNoLegacy();
+    expectNoLegacy(controller);
   });
 });

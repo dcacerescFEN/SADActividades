@@ -22,6 +22,10 @@ interface ActivityRow {
   end: string | null; rooms: string | null; published: boolean; suspended: boolean;
   legacyFolio?: number | null;
 }
+
+/** Capacidad de escritura del origen dedicado, sondeada una sola vez por sesión de pantalla. */
+type WriteCapability = 'unknown' | 'available' | 'unavailable';
+
 type ActivityView = 'week' | 'day';
 interface ActivityDay { date: string; rows: ActivityRow[]; }
 
@@ -88,6 +92,14 @@ function nullable(value: string): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
+/**
+ * Una actividad solo puede editarse cuando su clasificación persistida es verificada: sin
+ * clasificación ninguna de las dos rutas de edición la autoriza.
+ */
+function hasVerifiedClassification(category: string | null | undefined): boolean {
+  return category === 'DOCENCIA' || category === 'OTRO';
+}
+
 /** Traduce el detalle legado al panel común sin alterar cómo se muestra. */
 function legacyPanel(detail: ActivityDetail): DetailPanel {
   return {
@@ -116,7 +128,7 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page-header"><h1 class="page-title">Calendario de Actividades</h1><p class="page-subtitle">Consulta de actividades docentes y no docentes.</p></div>
-    @if (source() === 'dedicated') {
+    @if (canCreate()) {
       <div class="d-flex justify-content-end mb-3">
         <button type="button" class="btn btn-create" data-action="create" (click)="openCreateForm()"><i class="bi bi-plus-circle me-1" aria-hidden="true"></i>Nueva actividad</button>
       </div>
@@ -258,7 +270,8 @@ export class ActivitiesHome {
         } satisfies TableAction,
       },
     ];
-    // La edición existe solo en el origen dedicado; el legado permanece de solo lectura.
+    // La edición existe solo en el origen dedicado y solo para filas con clasificación
+    // verificada: SIN_CLASIFICAR no está autorizada por ninguna ruta.
     if (this.source() !== 'dedicated') return columns;
     return [...columns, {
       key: 'edit',
@@ -270,10 +283,14 @@ export class ActivitiesHome {
         iconOnly: true,
         ariaLabel: row => `Editar ${(row as ActivityRow).title}`,
       } satisfies TableAction,
+      actionVisible: row => hasVerifiedClassification((row as ActivityRow).category),
     }];
   });
   protected readonly catalogs = signal<Catalogs>({ categories: [{ value: '-100', text: 'Todas' }, { value: '1', text: 'Docentes' }, { value: '0', text: 'No docentes' }], types: [], sectors: [{ value: 'TODOS', text: 'Todos' }], locations: [{ value: 'TODAS', text: 'Todas' }] });
   protected readonly source = signal<ActivitySource>('unknown');
+  protected readonly writeCapability = signal<WriteCapability>('unknown');
+  protected readonly canCreate = computed(() => this.source() === 'dedicated'
+    && this.writeCapability() === 'available');
   protected readonly view = signal<ActivityView>('week');
   protected readonly days = signal<ActivityDay[]>([]);
   protected readonly weeklyTotal = computed(() => this.days().reduce((total, day) => total + day.rows.length, 0));
@@ -289,6 +306,7 @@ export class ActivitiesHome {
   private listRequest?: Subscription;
   private listVersion = 0;
   private detailVersion = 0;
+  private writeProbed = false;
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.invalidateResults());
@@ -316,6 +334,8 @@ export class ActivitiesHome {
       }));
       this.catalogs.set(result.data);
       this.source.set('dedicated');
+      // La pantalla solo ofrece el alta si la ruta de escritura está realmente habilitada.
+      void this.probeWriteCapability();
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status === 404) {
         this.source.set('legacy');
@@ -326,6 +346,35 @@ export class ActivitiesHome {
       this.error.set(error instanceof HttpErrorResponse && error.status === 403
         ? 'No tienes permiso para consultar actividades.'
         : 'No fue posible determinar el origen de datos de las actividades.');
+    }
+  }
+
+  /**
+   * Sondea la capacidad de escritura una sola vez por sesión de pantalla: un POST con cuerpo
+   * inválido no crea nada y distingue la ruta deshabilitada (404) de la habilitada, que
+   * responde 400 porque la validación rechaza el cuerpo vacío antes de tocar los datos.
+   * Nunca cae al legado y nunca muestra texto del servidor.
+   */
+  private async probeWriteCapability(): Promise<void> {
+    if (this.writeProbed) return;
+    this.writeProbed = true;
+    try {
+      await firstValueFrom(this.http.post(`${DEDICATED}/teaching`, {}));
+      this.writeCapability.set('available');
+    } catch (error) {
+      const status = error instanceof HttpErrorResponse ? error.status : 0;
+      // Sin permiso de alta la acción se oculta, igual que una ruta deshabilitada.
+      if (status === 404 || status === 403) {
+        this.writeCapability.set('unavailable');
+        return;
+      }
+      if (status === 0 || status >= 500) {
+        this.writeCapability.set('unavailable');
+        this.error.set('No fue posible verificar si el alta de actividades está habilitada.');
+        return;
+      }
+      // Cualquier rechazo de validación confirma que la ruta de escritura existe.
+      this.writeCapability.set('available');
     }
   }
 
@@ -491,8 +540,9 @@ export class ActivitiesHome {
     if (version !== this.detailVersion || detail === null) return;
 
     const row = detail.activity;
-    if (row.category !== 'DOCENCIA' && row.category !== 'OTRO') {
-      this.error.set('No tienes permiso para editar actividades de esta categoría.');
+    if (!hasVerifiedClassification(row.category)) {
+      // La fila no está clasificada: no es una falta de permisos del operador.
+      this.error.set('La actividad no tiene una clasificación verificada, por lo que no puede editarse.');
       return;
     }
     this.detail.set(dedicatedPanel(detail));
@@ -568,26 +618,34 @@ export class ActivitiesHome {
     }
   }
 
-  /** Cierra el formulario, refresca solo la fecha de origen y relee el detalle del mismo modo. */
+  /** Cierra el formulario, refresca los días afectados y relee el detalle del mismo modo. */
   private async saved(date: string, id: string): Promise<void> {
     this.saving.set(false);
     this.closeForm();
-    await this.refreshDate(date);
+    await this.refreshDays(date);
     if (id) await this.loadDedicatedDetail(id);
   }
 
-  /** Refresca solo la fecha de origen de la actividad guardada, sin recargar toda la vista. */
-  private async refreshDate(day: string): Promise<void> {
-    if (this.source() !== 'dedicated' || !day) return;
-    if (!this.days().some(item => item.date === day)) return;
+  /**
+   * Refresca el día que el operador está mirando y la fecha nueva de la actividad guardada:
+   * cambiar la fecha deja obsoleto el día visible. Una misma fecha se consulta una sola vez y
+   * una respuesta tardía no pisa un estado más reciente.
+   */
+  private async refreshDays(newDate: string): Promise<void> {
+    if (this.source() !== 'dedicated') return;
+    const visible = this.days().map(item => item.date);
+    if (!visible.length) return;
+    const targets = [...new Set([...visible, ...(newDate ? [newDate] : [])])];
     const version = this.listVersion;
     const { category, sector, location } = this.form.getRawValue();
     try {
-      const result = await firstValueFrom(this.http.get<ApiResponse<ActivityRow[]>>(DEDICATED, {
-        params: { date: day, category, sector, location },
-      }));
+      const results = await firstValueFrom(forkJoin(targets.map(date =>
+        this.http.get<ApiResponse<ActivityRow[]>>(DEDICATED, {
+          params: { date, category, sector, location },
+        }).pipe(map(rows => ({ date, rows: rows.data }))))));
+      // Un refresco que llega tarde no reemplaza filas de una consulta más reciente.
       if (version !== this.listVersion) return;
-      this.days.update(days => days.map(item => item.date === day ? { date: day, rows: result.data } : item));
+      this.days.update(days => days.map(item => results.find(next => next.date === item.date) ?? item));
     } catch {
       if (version !== this.listVersion) return;
       this.error.set('No fue posible cargar las actividades.');
