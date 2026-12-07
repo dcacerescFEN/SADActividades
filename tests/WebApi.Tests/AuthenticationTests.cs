@@ -193,7 +193,7 @@ public void Missing_configuration_prevents_startup_instead_of_serving_a_half_con
     public void Catalog_and_documentation_cover_every_standardized_described_mapping()
     {
         var mappings = ReadDocumentedMappings();
-        Assert.Equal(14, Permission.Definitions.Count);
+        Assert.Equal(16, Permission.Definitions.Count);
         Assert.Equal(Permission.Definitions.Count, mappings.Count);
         Assert.Equal(Permission.Definitions.Select(item => Permission.ToRoleIdentifier(item.Identifier)).Order(),
             mappings.Select(item => item.NewIdentifier).Order());
@@ -215,7 +215,7 @@ public void Missing_configuration_prevents_startup_instead_of_serving_a_half_con
             Assert.Contains(definition.Identifier, documentation);
             Assert.Contains(definition.Description, documentation);
         });
-        Assert.Equal(14, Permission.Definitions.Select(item => item.Identifier).Distinct().Count());
+        Assert.Equal(16, Permission.Definitions.Select(item => item.Identifier).Distinct().Count());
         Assert.All(mappings, mapping => Assert.False(string.IsNullOrWhiteSpace(mapping.Description)));
         // Los doce permisos de acción heredados conservan su evidencia exacta en el calendario legado.
         var legacyActions = mappings

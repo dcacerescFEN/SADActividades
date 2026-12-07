@@ -462,3 +462,9 @@ body {
   color: var(--input-disabled-text);
   opacity: 1;
 }
+@media print {
+  body:has(app-room-programming) * { visibility: hidden; }
+  body:has(app-room-programming) app-room-programming,
+  body:has(app-room-programming) app-room-programming * { visibility: visible; }
+  app-room-programming { position: absolute; inset: 0; }
+}

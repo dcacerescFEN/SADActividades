@@ -8,4 +8,7 @@ public sealed class CourseSection
     public required string SectionCode { get; set; }
     public required string Name { get; set; }
     public bool Active { get; set; }
+    public string? PostgraduateStudentType { get; set; }
+    public string? PostgraduateModality { get; set; }
+    public string? PostgraduateCohort { get; set; }
 }

@@ -92,6 +92,40 @@ public sealed class LegacyTrialImportTests
     }
 
     [TrialLocalDbFact]
+    public async Task History_dry_run_writes_nothing_and_replay_preserves_audit_and_external_identity()
+    {
+        var connection = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder
+        {
+            DataSource = @"(localdb)\SadActivitiesTrial",
+            InitialCatalog = $"Sad_Actividades_Trial_{Guid.NewGuid():N}",
+            IntegratedSecurity = true,
+        }.ConnectionString;
+        await using var db = LegacyTrialImporter.Open(connection);
+        await db.Database.MigrateAsync();
+        using var audit = System.Text.Json.JsonDocument.Parse("{\"published\":true}");
+        var start = new DateTime(2026, 12, 3, 9, 0, 0);
+        var deleted = new DateTimeOffset(2026, 12, 4, 0, 0, 0, TimeSpan.Zero);
+        var row = new LegacyTrialRow(28, "OTRO", "Importada", null, null, true, false,
+            start, start.AddHours(1), null, ["A"], deleted, "M1", "coordinacion", ["P1"],
+            [new(41, "operador", deleted, audit.RootElement)], new("reservations", "res:28", 1));
+        var batch = new LegacyTrialBatch([row.Folio], [row], [new("A", "Sala de ensayo", "OTRO", true, false)],
+            new([], [new("P1", "Profesora Prueba", true)], [new(DateOnly.FromDateTime(start), "M1", new(9, 0), new(10, 0))],
+                [new("coordinacion", "Coordinación Prueba", true)]));
+
+        Assert.Equal(new(1, 0, 1, 1), await LegacyTrialImporter.ImportHistoryInLocalTrialAsync(connection, batch, true));
+        Assert.Empty(await db.Rooms.ToListAsync());
+        Assert.Empty(await db.ActivityOccurrences.ToListAsync());
+        Assert.Equal(new(1, 0, 1, 1), await LegacyTrialImporter.ImportHistoryInLocalTrialAsync(connection, batch, false));
+        Assert.Equal(new(0, 1, 1, 1), await LegacyTrialImporter.ImportHistoryInLocalTrialAsync(connection, batch, false));
+        Assert.Null((await db.Activities.SingleAsync()).IsTeaching);
+        Assert.Equal(deleted, (await db.ActivityOccurrences.SingleAsync()).DeletedAt);
+        Assert.Equal("legado", (await db.ActivityAudits.SingleAsync()).Action);
+        Assert.Equal("res:28", (await db.ExternalActivityOccurrences.SingleAsync()).ExternalKey);
+        Assert.Single(await db.ActivityProfessors.ToListAsync());
+        Assert.Empty(await db.NotificationOutbox.ToListAsync());
+    }
+
+    [TrialLocalDbFact]
     public async Task A_stage_two_sample_replays_without_inferring_classification()
     {
         var connection = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder

@@ -8,4 +8,6 @@ public sealed class NotificationOutboxEntry
     public required string Payload { get; set; }
     public DateTimeOffset AvailableAt { get; set; }
     public DateTimeOffset? DispatchedAt { get; set; }
+    public int Attempts { get; set; }
+    public DateTimeOffset? LastFailureAt { get; set; }
 }

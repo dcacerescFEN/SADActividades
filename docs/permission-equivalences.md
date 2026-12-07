@@ -22,6 +22,8 @@ En el código, la constante de cada permiso es su **nombre corto**, sin el prefi
 | `agregar actividades no docentes` | `PERMISSION_ACTIVITY_CREATE_NON_TEACHING_ACTIVITY` | Permite crear actividades no docentes. | `SAD/Actividades/default.aspx.vb:111` |
 | `Viñeta Actividades` | `PERMISSION_ACTIVITY_ACCESS_MODULE` | Permite acceder al módulo de Actividades. | `SAD/comunes/Header.ascx.vb:99` |
 | `Sin permiso de consulta en SAD (definición nueva)` | `PERMISSION_ACTIVITY_VIEW_CALENDAR` | Permite consultar el calendario, detalle y catálogos de Actividades. | `Nueva definición de la migración` |
+| `Consulta de auditoría en SAD` | `PERMISSION_ACTIVITY_VIEW_AUDIT` | Permite consultar la auditoría de una ocurrencia o de un folio importado. | `SAD/Actividades/AuditoriaActividades.aspx` |
+| `Generación de actividades desde procesos legados` | `PERMISSION_ACTIVITY_EDIT_INTEGRATED_SCHEDULE` | Permite registrar ocupaciones al cliente de servicio configurado para cada origen. | `spPro_LlenaActividadesConClases y spPro_LlenaActividadesConSalasReservadas` |
 
 ## Roles administrativos del módulo
 

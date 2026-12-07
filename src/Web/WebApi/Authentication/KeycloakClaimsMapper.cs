@@ -21,7 +21,7 @@ public static class KeycloakClaimsMapper
                 return false;
             return roles.EnumerateArray().Any(role => role.ValueKind == JsonValueKind.String
                 && (role.GetString() == Roles.Administrator || role.GetString() == Roles.SuperAdmin
-                    || role.GetString() == "PERMISSION_" + permission));
+                    || role.GetString() == Permission.ToRoleIdentifier(permission)));
         }
         catch (JsonException)
         {

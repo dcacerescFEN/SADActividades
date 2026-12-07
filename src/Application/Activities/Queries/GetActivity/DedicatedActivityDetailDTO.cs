@@ -9,13 +9,13 @@ namespace Application.Activities.Queries.GetActivity;
 /// <param name="ActivityRowVersion">Versión de la actividad en base64, la que la edición exige recibir.</param>
 /// <param name="OccurrenceRowVersion">Versión de la ocurrencia en base64, la que la edición exige recibir.</param>
 public sealed record DedicatedActivityDetailDTO(DedicatedActivityRowDTO Activity, string? Description, string? Period,
-    string? ActivityRowVersion = null, string? OccurrenceRowVersion = null)
+    string? ActivityRowVersion = null, string? OccurrenceRowVersion = null, string? LoanUsername = null)
 {
     /// <summary>
     /// Construye el detalle publicando las dos versiones leídas de la base. El alta las omite y
     /// basta leer el detalle para obtenerlas; el listado del calendario nunca las publica.
     /// </summary>
     internal static DedicatedActivityDetailDTO From(DedicatedActivityProjection.DedicatedRow row) => new(
-        GetDedicatedActivitiesHandler.Row(row), row.Activity.Description, row.Course?.Period,
-        Convert.ToBase64String(row.Activity.RowVersion), Convert.ToBase64String(row.Occurrence.RowVersion));
+        GetDedicatedActivitiesHandler.Row(row), row.Occurrence.DisplayDescription(row.Activity), row.Course?.Period,
+        Convert.ToBase64String(row.Activity.RowVersion), Convert.ToBase64String(row.Occurrence.RowVersion), row.Occurrence.LoanUsername);
 }

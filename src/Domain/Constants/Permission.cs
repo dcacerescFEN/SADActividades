@@ -9,6 +9,8 @@ public static class Permission
 
     public const string ACTIVITY_ACCESS = "ACTIVITY_ACCESS_MODULE";
     public const string VIEW_CALENDAR = "ACTIVITY_VIEW_CALENDAR";
+    public const string VIEW_AUDIT = "ACTIVITY_VIEW_AUDIT";
+    public const string EDIT_INTEGRATED_SCHEDULE = "ACTIVITY_EDIT_INTEGRATED_SCHEDULE";
     public const string CREATE_TEACHING_ACTIVITY = "ACTIVITY_CREATE_TEACHING_ACTIVITY";
     public const string CREATE_NON_TEACHING_ACTIVITY = "ACTIVITY_CREATE_NON_TEACHING_ACTIVITY";
     public const string EDIT_TEACHING_ACTIVITY_SUSPENSION_STATE = "ACTIVITY_EDIT_TEACHING_ACTIVITY_SUSPENSION_STATE";
@@ -26,6 +28,8 @@ public static class Permission
     [
         new(ACTIVITY_ACCESS, "Permite acceder al módulo de Actividades."),
         new(VIEW_CALENDAR, "Permite consultar el calendario, detalle y catálogos de Actividades."),
+        new(VIEW_AUDIT, "Permite consultar el historial de cambios de una actividad."),
+        new(EDIT_INTEGRATED_SCHEDULE, "Permite a los clientes autorizados registrar ocupaciones de su sistema de origen."),
         new(CREATE_TEACHING_ACTIVITY, "Permite crear actividades docentes."),
         new(CREATE_NON_TEACHING_ACTIVITY, "Permite crear actividades no docentes."),
         new(EDIT_TEACHING_ACTIVITY_SUSPENSION_STATE, "Permite editar el estado de suspensión o reactivación de actividades docentes."),

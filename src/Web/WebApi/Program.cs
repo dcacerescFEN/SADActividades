@@ -15,6 +15,13 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddApplicationServices();
 builder.Services.AddInfrastructureServices(builder.Configuration);
 builder.Services.AddWebApiServices(builder.Configuration);
+if (builder.Environment.IsStaging() && builder.Configuration.GetValue<bool>("Activities:DedicatedPilot")
+    && builder.Configuration.GetValue<bool>("Activities:Notifications:Enabled"))
+{
+    builder.Services.AddHttpClient(nameof(ActivityNotificationWorker), client => client.Timeout = TimeSpan.FromSeconds(20))
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+    builder.Services.AddHostedService<ActivityNotificationWorker>();
+}
 builder.Services.AddEndpoints(typeof(Program).Assembly);
 
 var app = builder.Build();

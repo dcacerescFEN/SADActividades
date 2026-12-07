@@ -123,8 +123,23 @@ namespace Infrastructure.Data.Migrations
                     b.Property<DateTimeOffset?>("DeletedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<DateTime>("EndsAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("LoanUsername")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ModuleCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<bool?>("Published")
+                        .HasColumnType("bit");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -137,6 +152,10 @@ namespace Infrastructure.Data.Migrations
 
                     b.Property<bool>("Suspended")
                         .HasColumnType("bit");
+
+                    b.Property<string>("Title")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.HasKey("Id");
 
@@ -194,6 +213,18 @@ namespace Infrastructure.Data.Migrations
                         .IsUnicode(false)
                         .HasColumnType("varchar(20)");
 
+                    b.Property<string>("PostgraduateCohort")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("PostgraduateModality")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("PostgraduateStudentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<string>("SectionCode")
                         .IsRequired()
                         .HasMaxLength(2)
@@ -206,6 +237,34 @@ namespace Infrastructure.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("CourseSections", (string)null);
+                });
+
+            modelBuilder.Entity("Domain.Entities.SADActividades.ExternalActivityOccurrence", b =>
+                {
+                    b.Property<string>("Source")
+                        .HasMaxLength(30)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("ExternalKey")
+                        .HasMaxLength(150)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(150)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<long?>("OccurrenceId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Source", "ExternalKey");
+
+                    b.HasIndex("OccurrenceId")
+                        .IsUnique()
+                        .HasFilter("[OccurrenceId] IS NOT NULL");
+
+                    b.ToTable("ExternalActivityOccurrences", (string)null);
                 });
 
             modelBuilder.Entity("Domain.Entities.SADActividades.LegacyActivityMap", b =>
@@ -224,6 +283,25 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("LegacyActivityMap", (string)null);
                 });
 
+            modelBuilder.Entity("Domain.Entities.SADActividades.LoanUser", b =>
+                {
+                    b.Property<string>("Username")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Username");
+
+                    b.ToTable("LoanUsers", (string)null);
+                });
+
             modelBuilder.Entity("Domain.Entities.SADActividades.NotificationOutboxEntry", b =>
                 {
                     b.Property<long>("Id")
@@ -231,6 +309,9 @@ namespace Infrastructure.Data.Migrations
                         .HasColumnType("bigint");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
 
                     b.Property<DateTimeOffset>("AvailableAt")
                         .HasColumnType("datetimeoffset");
@@ -247,6 +328,9 @@ namespace Infrastructure.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTimeOffset?>("LastFailureAt")
+                        .HasColumnType("datetimeoffset");
 
                     b.Property<string>("Payload")
                         .IsRequired()
@@ -335,9 +419,9 @@ namespace Infrastructure.Data.Migrations
 
                     b.Property<string>("Sector")
                         .IsRequired()
-                        .HasMaxLength(10)
+                        .HasMaxLength(50)
                         .IsUnicode(false)
-                        .HasColumnType("varchar(10)");
+                        .HasColumnType("varchar(50)");
 
                     b.HasKey("Id");
 
@@ -345,6 +429,29 @@ namespace Infrastructure.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Rooms", (string)null);
+                });
+
+            modelBuilder.Entity("Domain.Entities.SADActividades.ScheduleModule", b =>
+                {
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Code")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<TimeOnly>("End")
+                        .HasColumnType("time");
+
+                    b.Property<TimeOnly>("Start")
+                        .HasColumnType("time");
+
+                    b.HasKey("Date", "Code");
+
+                    b.ToTable("ScheduleModules", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ScheduleModules_Hours", "[End] > [Start]");
+                        });
                 });
 
             modelBuilder.Entity("Domain.Entities.SADActividades.Activity", b =>
@@ -391,6 +498,14 @@ namespace Infrastructure.Data.Migrations
                         .HasForeignKey("ProfessorId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Domain.Entities.SADActividades.ExternalActivityOccurrence", b =>
+                {
+                    b.HasOne("Domain.Entities.SADActividades.ActivityOccurrence", null)
+                        .WithMany()
+                        .HasForeignKey("OccurrenceId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Domain.Entities.SADActividades.LegacyActivityMap", b =>

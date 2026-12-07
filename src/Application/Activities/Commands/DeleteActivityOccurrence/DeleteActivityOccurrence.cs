@@ -1,7 +1,6 @@
 using System.Globalization;
 using Application.Common.Interfaces;
 using Application.Common.Models;
-using Domain.Entities.SADActividades;
 using Microsoft.EntityFrameworkCore;
 
 namespace Application.Activities.Commands.DeleteActivityOccurrence;
@@ -56,19 +55,9 @@ public sealed class DeleteActivityOccurrenceHandler(ISadActivitiesContext db, IA
             return Outcome(DeleteActivityOccurrenceOutcome.StaleVersion);
 
         // La baja es lógica y alcanza una sola ocurrencia: se conserva todo lo demás para la auditoría.
-        var deletedAt = DateTimeOffset.UtcNow;
-        occurrence.DeletedAt = deletedAt;
-
-        db.ActivityAudits.Add(new ActivityAudit
-        {
-            ActivityId = activity.Id,
-            ActivityOccurrenceId = occurrence.Id,
-            Actor = request.Actor,
-            Action = "baja",
-            RecordedAt = deletedAt,
-            Payload = $"{{\"teaching\":{request.IsTeaching.ToString().ToLowerInvariant()},"
-                + $"\"deletedAt\":\"{deletedAt.ToString("O", CultureInfo.InvariantCulture)}\"}}",
-        });
+        ActivityDeletion.Record(db, occurrence, request.IsTeaching, request.Actor, DateTimeOffset.UtcNow);
+        ActivityNotifications.Enqueue(db, occurrence, occurrence.DisplayTitle(activity),
+            await ActivityNotifications.RoomsAsync(db, occurrence.Id, cancellationToken), "baja", cancelBloomberg: false);
 
         try
         {

@@ -2,10 +2,15 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { NgSelectModule } from '@ng-select/ng-select';
 import { debounceTime, firstValueFrom, forkJoin, map, type Subscription } from 'rxjs';
 import { Table, type TableAction, type TableColumn } from '../shared/components/table';
+import { ActivityRoomAssignment, type RoomAssignmentTarget } from './activity-room-assignment';
+import { ActivityAudit } from './activity-audit';
+import { ActivityBulkDeletion } from './activity-bulk-deletion';
+import { RoomProgramming } from './room-programming';
+import { AuthService } from '../core/auth/auth-service';
 import {
   SEARCH_DEBOUNCE_MS, filterActivities, normalizeText, sortActivities, type ActivitySortDirection,
   type ActivitySortKey,
@@ -14,6 +19,10 @@ import {
 interface ApiResponse<T> { success: boolean; message: string; data: T; }
 interface Option { value: string; text: string; }
 interface Catalogs { categories: Option[]; types: Option[]; sectors: Option[]; locations: Option[]; }
+interface AcademicOption { id: string; name: string; period?: string; course?: string; section?: string; }
+interface CreateRoomOption { id: string; name: string; sector: string; active: boolean; available: boolean; canAssign: boolean; isHybrid: boolean; }
+interface ModuleOption { code: string; start: string; end: string; }
+interface LoanUserOption { username: string; name: string; }
 
 /** Base de las lecturas y escrituras de ensayo; el origen dedicado nunca usa las rutas legadas. */
 const DEDICATED = '/api/activities/dedicated';
@@ -26,6 +35,8 @@ interface ActivityRow {
   professor?: string | null; category: string; type: string; date: string | null; start: string | null;
   end: string | null; rooms: string | null; published: boolean; suspended: boolean;
   legacyFolio?: number | null;
+  module?: string | null; postgraduateStudentType?: string | null; postgraduateModality?: string | null;
+  postgraduateCohort?: string | null;
 }
 
 /** Capacidad de escritura del origen dedicado, sondeada una sola vez por sesión de pantalla. */
@@ -63,6 +74,7 @@ interface DedicatedActivityDetail {
   period: string | null;
   activityRowVersion?: string | null;
   occurrenceRowVersion?: string | null;
+  loanUsername?: string | null;
 }
 
 /** Resultado del alta dedicada; el identificador creado es el de la ocurrencia. */
@@ -181,14 +193,32 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
 
 @Component({
   selector: 'app-activities-home',
-  imports: [DatePipe, ReactiveFormsModule, NgSelectModule, Table],
+  imports: [DatePipe, ReactiveFormsModule, NgSelectModule, Table, ActivityRoomAssignment, ActivityAudit, ActivityBulkDeletion, RoomProgramming],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page-header"><h1 class="page-title">Calendario de Actividades</h1><p class="page-subtitle">Consulta de actividades docentes y no docentes.</p></div>
-    @if (canCreate()) {
-      <div class="d-flex justify-content-end mb-3">
-        <button type="button" class="btn btn-create" data-action="create" (click)="openCreateForm()"><i class="bi bi-plus-circle me-1" aria-hidden="true"></i>Nueva actividad</button>
+    @if (canCreate() || canBulkDelete()) {
+      <div class="d-flex justify-content-end gap-2 mb-3">
+        @if (canBulkDelete()) {
+          <button type="button" class="btn btn-outline-danger" (click)="bulkDeletionOpen.set(true)">Baja múltiple</button>
+        }
+        @if (canCreate()) {
+          <button type="button" class="btn btn-create" data-action="create" (click)="openCreateForm()"><i class="bi bi-plus-circle me-1" aria-hidden="true"></i>Nueva actividad</button>
+        }
       </div>
+    }
+    @if (bulkDeletionOpen()) {
+      <app-activity-bulk-deletion [date]="form.controls.date.value" (closed)="bulkDeletionOpen.set(false)"
+        (completed)="refreshAfterBulkDeletion()" />
+    }
+    @if (isDedicated()) {
+      <div class="d-flex justify-content-end mb-3 d-print-none">
+        <button type="button" class="btn btn-outline-primary" (click)="programmingOpen.set(true)">Programación de salas</button>
+      </div>
+      @if (programmingOpen()) {
+        <app-room-programming [date]="form.controls.date.value" [sector]="form.controls.sector.value"
+          (closed)="programmingOpen.set(false)" />
+      }
     }
     @if (suspensionPrompt(); as prompt) {
       <section class="form-section" role="dialog" aria-modal="true" aria-labelledby="suspension-heading" data-suspension-dialog>
@@ -216,12 +246,24 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
         <h2 id="activity-form-heading" class="section-title">{{ formMode() === 'edit' ? 'Editar actividad' : 'Nueva actividad' }}</h2>
         <form [formGroup]="activityForm" (ngSubmit)="save()" data-form="activity" novalidate>
           <div class="activity-form-grid">
-            <div class="ng-select-container-custom"><label class="floating-label" for="activity-form-category">Categoría</label><ng-select id="activity-form-category" class="ng-select-custom" formControlName="category" [items]="categoryOptions" bindLabel="text" bindValue="value" [searchable]="true" [clearable]="false" appendTo="body" /></div>
+            <div class="ng-select-container-custom"><label class="floating-label" for="activity-form-category">Categoría</label><ng-select id="activity-form-category" class="ng-select-custom" formControlName="category" [items]="formMode() === 'create' ? createCategories() : categoryOptions" bindLabel="text" bindValue="value" [searchable]="true" [clearable]="false" appendTo="body" /></div>
             <div class="ng-select-container-custom"><label class="floating-label" for="activity-form-type">Tipo</label><ng-select id="activity-form-type" class="ng-select-custom" formControlName="type" [items]="catalogs().types" bindLabel="text" bindValue="value" [searchable]="true" [clearable]="false" appendTo="body" /></div>
             <div class="form-floating"><input id="activity-form-title" class="form-control" type="text" placeholder="Título" formControlName="title" maxlength="200"><label for="activity-form-title">Título</label></div>
             <div class="form-floating"><input id="activity-form-date" class="form-control" type="date" placeholder="Fecha" formControlName="date"><label for="activity-form-date">Fecha</label></div>
             <div class="form-floating"><input id="activity-form-start" class="form-control" type="time" placeholder="Hora de inicio" formControlName="start"><label for="activity-form-start">Hora de inicio</label></div>
             <div class="form-floating"><input id="activity-form-end" class="form-control" type="time" placeholder="Hora de fin" formControlName="end"><label for="activity-form-end">Hora de fin</label></div>
+            <div class="ng-select-container-custom">
+              <label class="floating-label" for="activity-form-module">Módulo horario</label>
+              <ng-select class="ng-select-custom" labelForId="activity-form-module" [items]="modules()" bindLabel="label"
+                bindValue="code" [formControl]="moduleSelection" (open)="loadScheduleOptions()" (change)="selectModule($event)"
+                [searchable]="true" appendTo="body" />
+            </div>
+            <div class="ng-select-container-custom">
+              <label class="floating-label" for="activity-form-loan">Usuario de préstamo</label>
+              <ng-select class="ng-select-custom" labelForId="activity-form-loan" [items]="loanUsers()" bindLabel="name"
+                bindValue="username" [formControl]="loanSelection" (open)="loadScheduleOptions()"
+                (search)="loadScheduleOptions($event.term)" [searchable]="true" appendTo="body" />
+            </div>
             @if (formMode() === 'create') {
               <div>
                 <div class="form-floating"><input id="activity-form-repeat-until" class="form-control" type="date" placeholder="Repetir hasta" formControlName="repeatUntil" aria-describedby="activity-form-repeat-help"><label for="activity-form-repeat-until">Repetir hasta</label></div>
@@ -230,10 +272,34 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
               </div>
             }
             @if (formTeaching()) {
-              <div class="form-floating"><input id="activity-form-period" class="form-control" type="text" placeholder="Período" formControlName="period" maxlength="20"><label for="activity-form-period">Período</label></div>
-              <div class="form-floating"><input id="activity-form-course" class="form-control" type="text" placeholder="Curso" formControlName="course" maxlength="30"><label for="activity-form-course">Curso</label></div>
-              <div class="form-floating"><input id="activity-form-section" class="form-control" type="text" placeholder="Sección" formControlName="section" maxlength="2"><label for="activity-form-section">Sección</label></div>
+              @if (formMode() === 'create') {
+                <div class="ng-select-container-custom">
+                  <label class="floating-label" for="activity-form-course">Período, curso y sección</label>
+                  <ng-select class="ng-select-custom" labelForId="activity-form-course" [items]="courses()" bindLabel="name"
+                    [formControl]="courseSelection" (open)="searchAcademic('courses', '')" (search)="searchAcademic('courses', $event.term)"
+                    (change)="selectCourse($event)" [searchable]="true" appendTo="body" />
+                </div>
+                <div class="ng-select-container-custom">
+                  <label class="floating-label" for="activity-form-professors">Profesores</label>
+                  <ng-select class="ng-select-custom" labelForId="activity-form-professors" [items]="professors()" bindLabel="name" bindValue="id"
+                    [formControl]="professorSelection" [multiple]="true" (open)="searchAcademic('professors', '')"
+                    (search)="searchAcademic('professors', $event.term)" [searchable]="true" appendTo="body" />
+                </div>
+              } @else {
+                <div class="form-floating"><input id="activity-form-period" class="form-control" type="text" placeholder="Período" formControlName="period" readonly><label for="activity-form-period">Período</label></div>
+                <div class="form-floating"><input id="activity-form-course" class="form-control" type="text" placeholder="Curso" formControlName="course" readonly><label for="activity-form-course">Curso</label></div>
+                <div class="form-floating"><input id="activity-form-section" class="form-control" type="text" placeholder="Sección" formControlName="section" readonly><label for="activity-form-section">Sección</label></div>
+              }
             }
+            @if (formMode() === 'create' && canAssignRooms()) {
+              <div class="ng-select-container-custom activity-form-wide">
+                <label class="floating-label" for="activity-form-rooms">Salas</label>
+                <ng-select class="ng-select-custom" labelForId="activity-form-rooms" [items]="createRooms()"
+                  bindLabel="label" bindValue="id" [formControl]="roomSelection" [multiple]="true" [searchable]="true"
+                  (open)="loadCreateRooms()" appendTo="body" />
+              </div>
+            }
+            @if (catalogError()) { <p class="text-danger small mb-0" role="alert">{{ catalogError() }}</p> }
             <div class="form-floating activity-form-wide"><textarea id="activity-form-description" class="form-control" placeholder="Descripción" formControlName="description" maxlength="1000"></textarea><label for="activity-form-description">Descripción</label></div>
             <div class="form-check activity-form-check"><input id="activity-form-published" class="form-check-input" type="checkbox" formControlName="published"><label class="form-check-label" for="activity-form-published">Publicada</label></div>
           </div>
@@ -306,7 +372,16 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
         <section class="form-section"><h2 class="section-title">Actividades del día</h2><p role="status" data-search-empty>Ninguna actividad coincide con la búsqueda.</p><p data-counters>{{ dayCounter() }}</p></section>
       } @else { <p role="status">No hay actividades para este día.</p> }
     }
-    @if (detail(); as item) { <aside class="detail-panel" aria-label="Detalle de actividad"><h2>{{ item.title }}</h2><p>{{ item.description || 'Sin descripción.' }}</p><dl><dt>Tipo</dt><dd>{{ item.type }}</dd><dt>Curso</dt><dd>{{ item.courseCode || '—' }} {{ item.section }}</dd><dt>Fecha y hora</dt><dd>{{ item.date || '—' }} {{ item.start || '' }}–{{ item.end || '' }}</dd><dt>Ubicación</dt><dd>{{ item.rooms || '—' }}</dd><dt>Publicada</dt><dd>{{ item.published ? 'Sí' : 'No' }}</dd></dl><button type="button" class="btn btn-clear" (click)="closeDetail()">Cerrar</button></aside> }
+    @if (detail(); as item) {
+      <aside class="detail-panel" aria-label="Detalle de actividad"><h2>{{ item.title }}</h2><p>{{ item.description || 'Sin descripción.' }}</p><dl><dt>Tipo</dt><dd>{{ item.type }}</dd><dt>Curso</dt><dd>{{ item.courseCode || '—' }} {{ item.section }}</dd><dt>Fecha y hora</dt><dd>{{ item.date || '—' }} {{ item.start || '' }}–{{ item.end || '' }}</dd><dt>Ubicación</dt><dd>{{ item.rooms || '—' }}</dd><dt>Publicada</dt><dd>{{ item.published ? 'Sí' : 'No' }}</dd></dl>
+        @for (target of roomTargets(); track target.id) {
+          <app-activity-room-assignment [target]="target" [canWrite]="writeCapability() === 'available'"
+            (saved)="refreshRoomAssignment(target.id)" />
+          @if (canReadAudit()) { <app-activity-audit [occurrenceId]="target.id" /> }
+        }
+        <button type="button" class="btn btn-clear" (click)="closeDetail()">Cerrar</button>
+      </aside>
+    }
   `,
   styles: `
     .filters-grid{display:grid;grid-template-columns:repeat(4,minmax(10rem,1fr)) auto;gap:1rem;align-items:end}
@@ -323,6 +398,7 @@ function dedicatedPanel(detail: DedicatedActivityDetail): DetailPanel {
 })
 export class ActivitiesHome {
   private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
   readonly form = inject(FormBuilder).nonNullable.group({
     date: new Date().toISOString().slice(0, 10), category: '-100', sector: 'TODOS', location: 'TODAS',
   });
@@ -350,6 +426,9 @@ export class ActivitiesHome {
   protected readonly categoryOptions: Option[] = [
     { value: 'DOCENCIA', text: 'Docente' }, { value: 'OTRO', text: 'No docente' },
   ];
+  private readonly pilot = computed(() => this.auth.activitiesPilot?.() ?? null);
+  protected readonly createCategories = computed(() => this.categoryOptions.filter(
+    option => this.allowedAction(option.value, 'CREATE')));
   // Columnas del calendario con la misma información y textos que la tabla anterior.
   protected readonly columns = computed<readonly TableColumn[]>(() => {
     const columns: TableColumn[] = [
@@ -378,9 +457,13 @@ export class ActivitiesHome {
         } satisfies TableAction,
       },
     ];
+    if (this.days().some(day => day.rows.some(row => row.postgraduateStudentType || row.postgraduateModality || row.postgraduateCohort))) {
+      columns.splice(3, 0, { key: 'postgraduateStudentType', name: 'Tipo alumno' },
+        { key: 'postgraduateModality', name: 'Modalidad' }, { key: 'postgraduateCohort', name: 'Promoción' });
+    }
     // La edición existe solo en el origen dedicado y solo para filas con clasificación
     // verificada: SIN_CLASIFICAR no está autorizada por ninguna ruta.
-    if (this.source() !== 'dedicated') return columns;
+    if (this.source() !== 'dedicated' || (this.pilot() && this.writeCapability() !== 'available')) return columns;
     const editable: TableColumn[] = [...columns, {
       key: 'edit',
       name: 'Editar',
@@ -391,7 +474,7 @@ export class ActivitiesHome {
         iconOnly: true,
         ariaLabel: row => `Editar ${(row as ActivityRow).title}`,
       } satisfies TableAction,
-      actionVisible: row => hasVerifiedClassification((row as ActivityRow).category),
+      actionVisible: row => this.allowedAction((row as ActivityRow).category, 'EDIT'),
     }];
     // La suspensión y la baja escriben: no se ofrecen mientras la ruta de escritura no esté habilitada.
     if (this.writeCapability() !== 'available') return editable;
@@ -406,7 +489,7 @@ export class ActivitiesHome {
         iconOnly: true,
         ariaLabel: row => `${(row as ActivityRow).suspended ? 'Reactivar' : 'Suspender'} ${(row as ActivityRow).title}`,
       } satisfies TableAction,
-      actionVisible: row => hasVerifiedClassification((row as ActivityRow).category),
+      actionVisible: row => this.allowedAction((row as ActivityRow).category, 'EDIT', '_SUSPENSION_STATE'),
     }, {
       key: 'deletion',
       name: 'Eliminar',
@@ -417,7 +500,7 @@ export class ActivitiesHome {
         iconOnly: true,
         ariaLabel: row => `Eliminar ${(row as ActivityRow).title}`,
       } satisfies TableAction,
-      actionVisible: row => hasVerifiedClassification((row as ActivityRow).category),
+      actionVisible: row => this.allowedAction((row as ActivityRow).category, 'DELETE'),
     }];
   });
   protected readonly catalogs = signal<Catalogs>({ categories: [{ value: '-100', text: 'Todas' }, { value: '1', text: 'Docentes' }, { value: '0', text: 'No docentes' }], types: [], sectors: [{ value: 'TODOS', text: 'Todos' }], locations: [{ value: 'TODAS', text: 'Todas' }] });
@@ -432,7 +515,33 @@ export class ActivitiesHome {
   protected readonly source = signal<ActivitySource>('unknown');
   protected readonly writeCapability = signal<WriteCapability>('unknown');
   protected readonly canCreate = computed(() => this.source() === 'dedicated'
-    && this.writeCapability() === 'available');
+    && this.writeCapability() === 'available' && this.createCategories().length > 0);
+  protected readonly bulkDeletionOpen = signal(false);
+  protected readonly programmingOpen = signal(false);
+  protected readonly canBulkDelete = computed(() => this.isDedicated() && this.writeCapability() === 'available'
+    && (this.auth.hasPermission?.('ACTIVITY_DELETE_TEACHING_ACTIVITY')
+      || this.auth.hasPermission?.('ACTIVITY_DELETE_NON_TEACHING_ACTIVITY')));
+  protected readonly canReadAudit = computed(() => this.auth.hasPermission?.('ACTIVITY_VIEW_AUDIT') === true);
+  protected readonly canAssignRooms = computed(() => [
+    'ACTIVITY_EDIT_ROOM_ASSIGNMENT', 'ACTIVITY_EDIT_POSTGRADUATE_ROOM_ASSIGNMENT',
+    'ACTIVITY_EDIT_GENESIS_ROOM_ASSIGNMENT', 'ACTIVITY_EDIT_UNDERGRADUATE_SPACE_ROOM_ASSIGNMENT',
+  ].some(permission => this.auth.hasPermission?.(permission)));
+  protected readonly courseSelection = new FormControl<AcademicOption | null>(null);
+  protected readonly professorSelection = new FormControl<string[]>([], { nonNullable: true });
+  protected readonly roomSelection = new FormControl<string[]>([], { nonNullable: true });
+  protected readonly courses = signal<AcademicOption[]>([]);
+  protected readonly professors = signal<AcademicOption[]>([]);
+  protected readonly createRooms = signal<{ id: string; label: string }[]>([]);
+  protected readonly moduleSelection = new FormControl<string | null>(null);
+  protected readonly loanSelection = new FormControl<string | null>(null);
+  protected readonly modules = signal<(ModuleOption & { label: string })[]>([]);
+  protected readonly loanUsers = signal<LoanUserOption[]>([]);
+  protected readonly catalogError = signal('');
+  private readonly academicRequest = { courses: 0, professors: 0 };
+  private scheduleRequest = 0;
+  private originalModule: string | null = null;
+  private originalLoanUser: string | null = null;
+  private roomRequest = 0;
   protected readonly view = signal<ActivityView>('week');
   protected readonly days = signal<ActivityDay[]>([]);
   protected readonly weeklyTotal = computed(() => this.days().reduce((total, day) => total + day.rows.length, 0));
@@ -441,6 +550,13 @@ export class ActivitiesHome {
   protected readonly sortKey = signal<ActivitySortKey>('start');
   protected readonly sortDirection = signal<ActivitySortDirection>('asc');
   protected readonly isDedicated = computed(() => this.source() === 'dedicated');
+  protected readonly roomTargets = computed<RoomAssignmentTarget[]>(() => {
+    const item = this.detail();
+    const date = isoDate(item?.date);
+    return this.isDedicated() && item?.start && item.end && date && item.occurrenceRowVersion
+      ? [{ id: item.id, date, start: item.start, end: item.end, occurrenceRowVersion: item.occurrenceRowVersion }]
+      : [];
+  });
   /**
    * Días que la pantalla muestra: en el origen dedicado se filtran y ordenan las filas ya
    * cargadas; el modo legado conserva exactamente las filas y el orden del servidor.
@@ -517,6 +633,13 @@ export class ActivitiesHome {
     });
     // Corregir el límite retira el error anterior sin tocar los valores ingresados.
     this.activityForm.controls.repeatUntil.valueChanges.subscribe(() => this.repeatError.set(''));
+    const { date, start, end } = this.activityForm.controls;
+    for (const control of [date, start, end]) {
+      control.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+        this.moduleSelection.setValue(null, { emitEvent: false });
+        this.resetCreateRooms();
+      });
+    }
     // La sonda elige el origen una sola vez por sesión de pantalla; no se repite ni se mezcla.
     void this.selectSource();
   }
@@ -534,9 +657,11 @@ export class ActivitiesHome {
       this.catalogs.set(result.data);
       this.source.set('dedicated');
       // La pantalla solo ofrece el alta si la ruta de escritura está realmente habilitada.
-      void this.probeWriteCapability();
+      const pilot = this.pilot();
+      if (pilot) this.writeCapability.set(pilot.writes ? 'available' : 'unavailable');
+      else void this.probeWriteCapability();
     } catch (error) {
-      if (error instanceof HttpErrorResponse && error.status === 404) {
+      if (!this.pilot() && error instanceof HttpErrorResponse && error.status === 404) {
         this.source.set('legacy');
         await this.loadCatalogs();
         return;
@@ -596,6 +721,17 @@ export class ActivitiesHome {
   protected closeDetail(): void {
     this.invalidateRequests();
     this.detail.set(null);
+  }
+
+  protected refreshRoomAssignment(id: string): void {
+    if (this.detail()?.id !== id) return;
+    this.loadActivities();
+    void this.loadDedicatedDetail(id);
+  }
+
+  protected refreshAfterBulkDeletion(): void {
+    this.detail.set(null);
+    this.loadActivities();
   }
 
   protected async loadCatalogs(): Promise<void> {
@@ -679,6 +815,8 @@ export class ActivitiesHome {
     this.invalidateRequests();
     this.days.set([]);
     this.detail.set(null);
+    this.programmingOpen.set(false);
+    this.bulkDeletionOpen.set(false);
     this.error.set('');
     // Cambiar los filtros descarta las confirmaciones pendientes y sus versiones.
     this.closeSuspension();
@@ -735,19 +873,119 @@ export class ActivitiesHome {
   /** Abre el alta con los valores iniciales del origen dedicado. */
   protected openCreateForm(): void {
     if (this.source() !== 'dedicated') return;
+    const category = this.createCategories()[0]?.value;
+    if (!category) return;
     this.activityForm.enable({ emitEvent: false });
     this.editTarget.set('');
     this.rowVersions.set({ activity: '', occurrence: '' });
-    this.formTeaching.set(true);
+    this.formTeaching.set(category === 'DOCENCIA');
     this.formError.set('');
     this.repeatError.set('');
     this.saving.set(false);
     this.formMode.set('create');
+    this.courseSelection.reset(null);
+    this.professorSelection.reset([]);
+    this.prepareScheduleFields(null, null);
+    this.catalogError.set('');
+    this.resetCreateRooms();
     this.activityForm.reset({
-      category: 'DOCENCIA', type: '', title: '', description: '', published: true,
+      category, type: '', title: '', description: '', published: true,
       date: this.form.controls.date.value, start: '08:00', end: '09:00', period: '', course: '', section: '',
       repeatUntil: '',
     }, { emitEvent: false });
+  }
+
+  private allowedAction(category: string, action: 'CREATE' | 'EDIT' | 'DELETE', suffix = ''): boolean {
+    if (!hasVerifiedClassification(category)) return false;
+    return !this.pilot() || this.auth.hasPermission?.(
+      `ACTIVITY_${action}_${category === 'DOCENCIA' ? 'TEACHING' : 'NON_TEACHING'}_ACTIVITY${suffix}`) === true;
+  }
+
+  protected async searchAcademic(catalog: 'courses' | 'professors', search: string): Promise<void> {
+    const revision = ++this.academicRequest[catalog];
+    try {
+      const response = await firstValueFrom(this.http.get<ApiResponse<AcademicOption[]>>(
+        `${DEDICATED}/academic-options/${catalog}`, { params: { search } }));
+      if (this.formMode() !== 'create' || revision !== this.academicRequest[catalog]) return;
+      this.catalogError.set('');
+      if (catalog === 'courses') this.courses.set(response.data);
+      else {
+        const selected = this.professors().filter(item => this.professorSelection.value.includes(item.id));
+        this.professors.set([...new Map([...selected, ...response.data].map(item => [item.id, item])).values()]);
+      }
+    } catch {
+      if (this.formMode() === 'create' && revision === this.academicRequest[catalog])
+        this.catalogError.set('No fue posible consultar el catálogo académico.');
+    }
+  }
+
+  protected selectCourse(option: AcademicOption | undefined): void {
+    this.activityForm.patchValue({ period: option?.period ?? '', course: option?.course ?? '', section: option?.section ?? '' },
+      { emitEvent: false });
+  }
+
+  private prepareScheduleFields(module: string | null, loan: string | null): void {
+    this.scheduleRequest++;
+    this.originalModule = module;
+    this.originalLoanUser = loan;
+    this.moduleSelection.reset(module);
+    this.loanSelection.reset(loan);
+    const { start, end } = this.activityForm.getRawValue();
+    this.modules.set(module ? [{ code: module, start, end, label: module }] : []);
+    this.loanUsers.set(loan ? [{ username: loan, name: loan }] : []);
+    this.catalogError.set('');
+  }
+
+  protected async loadScheduleOptions(search = ''): Promise<void> {
+    const revision = ++this.scheduleRequest;
+    const date = this.activityForm.controls.date.value;
+    if (!date) { this.catalogError.set('Completa la fecha para consultar los módulos.'); return; }
+    try {
+      const result = await firstValueFrom(this.http.get<ApiResponse<{ modules: ModuleOption[]; loanUsers: LoanUserOption[] }>>(
+        `${DEDICATED}/academic-options/schedule`, { params: { date, search } }));
+      if (revision !== this.scheduleRequest || this.formMode() === 'closed' || date !== this.activityForm.controls.date.value) return;
+      const currentModule = this.modules().find(item => item.code === this.moduleSelection.value);
+      const currentLoan = this.loanUsers().find(item => item.username === this.loanSelection.value);
+      const modules = result.data.modules.map(item => ({ ...item, label: `${item.code} · ${item.start}–${item.end}` }));
+      this.modules.set(currentModule && !modules.some(item => item.code === currentModule.code) ? [currentModule, ...modules] : modules);
+      const loans = result.data.loanUsers;
+      this.loanUsers.set(currentLoan && !loans.some(item => item.username === currentLoan.username) ? [currentLoan, ...loans] : loans);
+      this.catalogError.set('');
+    } catch {
+      if (revision === this.scheduleRequest) this.catalogError.set('No fue posible consultar los módulos o usuarios de préstamo.');
+    }
+  }
+
+  protected selectModule(module: ModuleOption | undefined): void {
+    if (!module) return;
+    this.activityForm.patchValue({ start: module.start, end: module.end }, { emitEvent: false });
+    this.resetCreateRooms();
+  }
+
+  protected async loadCreateRooms(): Promise<void> {
+    const { date, start, end } = this.activityForm.getRawValue();
+    const revision = ++this.roomRequest;
+    if (!date || !start || !end || end <= start) {
+      this.catalogError.set('Completa la fecha y el horario para consultar salas.');
+      return;
+    }
+    try {
+      const response = await firstValueFrom(this.http.get<ApiResponse<CreateRoomOption[]>>(
+        `${DEDICATED}/rooms/availability`, { params: { from: `${date}T${start}`, to: `${date}T${end}` } }));
+      if (this.formMode() !== 'create' || revision !== this.roomRequest) return;
+      this.catalogError.set('');
+      this.createRooms.set(response.data.filter(room => room.active && room.available && room.canAssign)
+        .map(room => ({ id: room.id, label: `${room.name} · ${room.sector}${room.isHybrid ? ' · Híbrida' : ''}` })));
+    } catch {
+      if (this.formMode() === 'create' && revision === this.roomRequest)
+        this.catalogError.set('No fue posible consultar las salas del horario.');
+    }
+  }
+
+  private resetCreateRooms(): void {
+    this.roomRequest++;
+    this.roomSelection.reset([]);
+    this.createRooms.set([]);
   }
 
   /**
@@ -787,6 +1025,7 @@ export class ActivitiesHome {
       // La edición alcanza una sola ocurrencia: nunca lleva límite de serie.
       repeatUntil: '',
     }, { emitEvent: false });
+    this.prepareScheduleFields(row.module ?? null, detail.loanUsername ?? null);
     // El tipo es inmutable y la categoría la fija la ruta: ninguno se edita.
     this.activityForm.controls.type.disable({ emitEvent: false });
     this.activityForm.controls.category.disable({ emitEvent: false });
@@ -1146,6 +1385,10 @@ export class ActivitiesHome {
       sectionCode: teaching ? nullable(raw.section) : null,
     };
     if (limit) body['repeatUntil'] = limit;
+    if (this.roomSelection.value.length) body['roomIds'] = this.roomSelection.value;
+    if (teaching && this.professorSelection.value.length) body['professorIds'] = this.professorSelection.value;
+    if (this.moduleSelection.value) body['moduleCode'] = this.moduleSelection.value;
+    if (this.loanSelection.value) body['loanUsername'] = this.loanSelection.value;
     return body;
   }
 
@@ -1159,6 +1402,8 @@ export class ActivitiesHome {
       courseCode: teaching ? nullable(raw.course) : null,
       sectionCode: teaching ? nullable(raw.section) : null,
       activityRowVersion: versions.activity, occurrenceRowVersion: versions.occurrence,
+      ...(this.moduleSelection.value !== this.originalModule ? { moduleCode: this.moduleSelection.value ?? '' } : {}),
+      ...(this.loanSelection.value !== this.originalLoanUser ? { loanUsername: this.loanSelection.value ?? '' } : {}),
     };
   }
 

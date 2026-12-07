@@ -58,6 +58,9 @@ public sealed class ChangeActivitySuspensionHandler(ISadActivitiesContext db, IA
         // Solo cambia la bandera de la ocurrencia; la actividad, el curso, las salas, los profesores
         // y las demás ocurrencias de la serie permanecen intactos.
         occurrence.Suspended = request.Suspended;
+        ActivityNotifications.Enqueue(db, occurrence, occurrence.DisplayTitle(activity),
+            await ActivityNotifications.RoomsAsync(db, occurrence.Id, cancellationToken),
+            request.Suspended ? "suspension" : "reactivacion", cancelBloomberg: false);
 
         db.ActivityAudits.Add(new ActivityAudit
         {

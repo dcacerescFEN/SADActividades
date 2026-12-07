@@ -147,7 +147,7 @@ public sealed class UpdateActivityTests
     }
 
     [LegacyTrialImportTests.TrialLocalDbFact]
-    public async Task A_successful_edit_changes_fields_bumps_versions_and_writes_one_audit_row()
+    public async Task A_successful_edit_changes_occurrence_fields_bumps_its_version_and_writes_one_audit_row()
     {
         var connection = await TrialDatabaseAsync();
         var seed = await SeedAsync(connection, true);
@@ -169,14 +169,15 @@ public sealed class UpdateActivityTests
         await using var db = LegacyTrialImporter.Open(connection);
         var activity = await db.Activities.SingleAsync();
         var occurrence = await db.ActivityOccurrences.SingleAsync();
-        Assert.Equal("Título editado", activity.Title);
-        Assert.Equal("Descripción editada", activity.Description);
-        Assert.True(activity.Published);
+        Assert.Equal("Título original", activity.Title);
+        Assert.Equal("Título editado", occurrence.DisplayTitle(activity));
+        Assert.Equal("Descripción editada", occurrence.DisplayDescription(activity));
+        Assert.True(occurrence.IsPublished(activity));
         Assert.Equal("CLASE", activity.Type);
         Assert.True(activity.IsTeaching);
         Assert.Equal(new DateTime(2026, 11, 25, 14, 0, 0), occurrence.StartsAt);
         Assert.Equal(new DateTime(2026, 11, 25, 15, 30, 0), occurrence.EndsAt);
-        Assert.NotEqual(seed.ActivityVersion, activity.RowVersion);
+        Assert.Equal(seed.ActivityVersion, activity.RowVersion);
         Assert.NotEqual(seed.OccurrenceVersion, occurrence.RowVersion);
 
         var audit = await db.ActivityAudits.SingleAsync();
@@ -248,7 +249,7 @@ public sealed class UpdateActivityTests
         var first = await client.PutAsJsonAsync(route, Body(seed));
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         var (firstActivityVersion, firstOccurrenceVersion) = Versions(await first.Content.ReadAsStringAsync());
-        Assert.NotEqual(Convert.ToBase64String(seed.ActivityVersion), firstActivityVersion);
+        Assert.Equal(Convert.ToBase64String(seed.ActivityVersion), firstActivityVersion);
         Assert.NotEqual(Convert.ToBase64String(seed.OccurrenceVersion), firstOccurrenceVersion);
 
         var secondBody = JsonSerializer.SerializeToNode(Body(seed))!.AsObject();
@@ -265,7 +266,7 @@ public sealed class UpdateActivityTests
         await using (var db = LegacyTrialImporter.Open(connection))
             Assert.Equal(new DateTime(2026, 11, 25, 16, 0, 0), (await db.ActivityOccurrences.SingleAsync()).StartsAt);
         var (secondActivityVersion, secondOccurrenceVersion) = Versions(await second.Content.ReadAsStringAsync());
-        Assert.NotEqual(firstActivityVersion, secondActivityVersion);
+        Assert.Equal(firstActivityVersion, secondActivityVersion);
         Assert.NotEqual(firstOccurrenceVersion, secondOccurrenceVersion);
     }
 
@@ -396,6 +397,40 @@ public sealed class UpdateActivityTests
         Assert.Equal(0, await AuditsAsync(connection));
     }
 
+    [LegacyTrialImportTests.TrialLocalDbFact]
+    public async Task Editing_one_week_keeps_the_siblings_presentation_and_can_clear_the_description()
+    {
+        var connection = await TrialDatabaseAsync();
+        var seed = await SeedAsync(connection, true);
+        await using var db = LegacyTrialImporter.Open(connection);
+        var original = await db.ActivityOccurrences.SingleAsync();
+        var sibling = new ActivityOccurrence
+        {
+            ActivityId = original.ActivityId,
+            StartsAt = original.StartsAt.AddDays(7),
+            EndsAt = original.EndsAt.AddDays(7),
+            Title = "Título original",
+            Description = "Descripción original",
+            Published = false,
+        };
+        db.ActivityOccurrences.Add(sibling);
+        await db.SaveChangesAsync();
+        var siblingVersion = sibling.RowVersion.ToArray();
+
+        var handler = new UpdateActivityHandler(db, new ApiResponseService());
+        var result = await handler.Handle(Edit(seed) with { Description = null }, default);
+
+        Assert.Equal(UpdateActivityOutcome.Updated, result.Data!.Outcome);
+        Assert.Null(result.Data.Activity!.Description);
+        Assert.True(result.Data.Activity.Activity.Published);
+        await db.Entry(sibling).ReloadAsync();
+        var activity = await db.Activities.SingleAsync();
+        Assert.Equal("Título original", sibling.DisplayTitle(activity));
+        Assert.Equal("Descripción original", sibling.DisplayDescription(activity));
+        Assert.False(sibling.IsPublished(activity));
+        Assert.Equal(siblingVersion, sibling.RowVersion);
+    }
+
     private static UpdateActivity Edit(Seed seed, bool isTeaching = true, byte[]? activityVersion = null,
         byte[]? occurrenceVersion = null) =>
         new(seed.OccurrenceId, isTeaching, "Título editado", "Descripción editada", true, new DateOnly(2026, 11, 25),
@@ -433,7 +468,9 @@ public sealed class UpdateActivityTests
     private static async Task<string> TitleAsync(string connection)
     {
         await using var db = LegacyTrialImporter.Open(connection);
-        return await db.Activities.Select(x => x.Title).SingleAsync();
+        return await (from occurrence in db.ActivityOccurrences
+                      join activity in db.Activities on occurrence.ActivityId equals activity.Id
+                      select occurrence.Title ?? activity.Title).SingleAsync();
     }
 
     private static async Task<int> AuditsAsync(string connection)

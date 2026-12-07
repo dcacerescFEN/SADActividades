@@ -19,6 +19,28 @@ namespace WebApi.Tests;
 
 public sealed class DedicatedActivityReadTests
 {
+    [Fact]
+    public async Task Staging_pilot_publishes_its_mode_and_keeps_legacy_reads_disabled()
+    {
+        using var factory = new ActivityTestFactory();
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Staging");
+            builder.UseSetting("Activities:DedicatedPilot", "true");
+            builder.UseSetting("Activities:EnableDedicatedWrites", "true");
+            builder.UseSetting("ConnectionStrings:AppConfig", "");
+        });
+        using var client = host.CreateClient();
+        using var response = await client.GetAsync("/api/config/keycloak");
+        using var config = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(config.RootElement.GetProperty("activitiesPilot").GetProperty("writes").GetBoolean());
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/activities/catalogs?category=TODAS&sector=TODOS")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await client.GetAsync("/api/activities/dedicated/catalogs?category=TODAS&sector=TODOS")).StatusCode);
+    }
+
     private const string Day = "/api/activities/dedicated?date=2026-11-24&category=-100&sector=TODOS&location=TODAS";
 
     [Fact]

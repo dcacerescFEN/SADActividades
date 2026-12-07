@@ -12,14 +12,14 @@ namespace WebApi.Tests;
 public sealed class ActivitiesSchemaTests
 {
     [Fact]
-    public void The_initial_migration_creates_the_dedicated_schema_with_integrity_constraints()
+    public void The_migrations_create_the_dedicated_schema_with_integrity_constraints()
     {
         using var provider = BuildProvider("Server=example;Database=Sad_Actividades;Integrated Security=True");
         using var scope = provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SadActivitiesContext>();
         Assert.Equal("Sad_Actividades", db.Database.GetDbConnection().Database);
-        Assert.Equal(2, db.Database.GetMigrations().Count());
-        Assert.Equal(10, db.Model.GetEntityTypes().Count());
+        Assert.Equal(4, db.Database.GetMigrations().Count());
+        Assert.Equal(13, db.Model.GetEntityTypes().Count());
         Assert.All(db.Model.GetEntityTypes(), entity =>
         {
             Assert.Equal("Domain.Entities.SADActividades", entity.ClrType.Namespace);
@@ -28,7 +28,8 @@ public sealed class ActivitiesSchemaTests
         Assert.False(db.Database.HasPendingModelChanges());
         var sql = db.GetService<IMigrator>().GenerateScript();
         foreach (var table in new[] { "Activities", "ActivityOccurrences", "ActivityProfessors", "OccurrenceRooms",
-                     "Professors", "CourseSections", "Rooms", "ActivityAudit", "LegacyActivityMap", "NotificationOutbox" })
+                     "Professors", "CourseSections", "Rooms", "ActivityAudit", "LegacyActivityMap", "NotificationOutbox",
+                     "ExternalActivityOccurrences", "LoanUsers", "ScheduleModules" })
             Assert.Contains($"CREATE TABLE [{table}]", sql);
         Assert.Contains("CHECK ([EndsAt] > [StartsAt])", sql);
         Assert.Contains("FOREIGN KEY ([ProfessorId]) REFERENCES [Professors]", sql);

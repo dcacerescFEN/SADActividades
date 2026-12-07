@@ -15,10 +15,11 @@ test('standalone API identifies itself and exposes no unfinished activity API', 
   const baseUrl = `http://127.0.0.1:${address.port}`;
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
   const published = process.env['SMOKE_PUBLISHED'] === '1';
+  const publishPath = process.env['SAD_ACTIVITIES_PUBLISH_PATH'] || '.artifacts/publish';
   const server = spawn('dotnet', [
     published ? 'WebApi.dll' : 'bin/Debug/net10.0/WebApi.dll', '--urls', baseUrl,
   ], {
-    cwd: published ? '.artifacts/publish' : 'src/Web/WebApi',
+    cwd: published ? publishPath : 'src/Web/WebApi',
     env: { ...process.env, ASPNETCORE_ENVIRONMENT: 'Development' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

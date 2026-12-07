@@ -14,6 +14,7 @@ export interface PublicKeycloakConfig {
   url: string;
   realm: string;
   clientId: string;
+  activitiesPilot?: { writes: boolean };
 }
 
 export const KEYCLOAK_FACTORY = new InjectionToken<(config: PublicKeycloakConfig) => Keycloak>(
@@ -74,6 +75,7 @@ export class AuthService {
   private readonly user = signal('');
   private readonly displayName = signal('');
   private readonly access = signal<unknown>(undefined);
+  private readonly pilot = signal<{ writes: boolean } | null>(null);
   private clientId = '';
 
   readonly status = this.authStatus.asReadonly();
@@ -83,10 +85,12 @@ export class AuthService {
   readonly name = this.displayName.asReadonly();
   /** Claim `resource_access` del token; `undefined` cuando no hay sesión iniciada. */
   readonly resourceAccess = this.access.asReadonly();
+  readonly activitiesPilot = this.pilot.asReadonly();
 
   async initialize(): Promise<void> {
     this.authStatus.set(AUTH_STATUS.INITIALIZING);
     this.authError.set('');
+    this.pilot.set(null);
     try {
       const { response, configuration } = await loadPublicConfiguration();
       if (!response.ok || !isConfiguration(configuration)) {
@@ -95,6 +99,8 @@ export class AuthService {
       }
 
       const keycloak = this.createKeycloak(configuration);
+      const pilot = configuration.activitiesPilot;
+      if (pilot && typeof pilot.writes === 'boolean') this.pilot.set({ writes: pilot.writes });
       this.clientId = configuration.clientId;
       this.keycloak = keycloak;
       keycloak.onAuthLogout = () => this.syncSession();

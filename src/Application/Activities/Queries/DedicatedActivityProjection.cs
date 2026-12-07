@@ -25,6 +25,13 @@ internal static class DedicatedActivityProjection
         var courses = await db.CourseSections.AsNoTracking().Where(x => courseIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, cancellationToken);
         var occurrenceIds = pairs.Select(x => x.occurrence.Id).ToArray();
+        var activityIds = pairs.Select(x => x.activity.Id).Distinct().ToArray();
+        var professorNames = (await (from link in db.ActivityProfessors.AsNoTracking()
+                                    join professor in db.Professors.AsNoTracking() on link.ProfessorId equals professor.Id
+                                    where activityIds.Contains(link.ActivityId)
+                                    orderby professor.Name, professor.SadCode
+                                    select new { link.ActivityId, professor.Name }).ToListAsync(cancellationToken))
+            .ToLookup(x => x.ActivityId, x => x.Name);
         var folios = await db.LegacyActivityMaps.AsNoTracking()
             .Where(x => occurrenceIds.Contains(x.ActivityOccurrenceId))
             .ToDictionaryAsync(x => x.ActivityOccurrenceId, x => x.SadActivityId, cancellationToken);
@@ -39,9 +46,9 @@ internal static class DedicatedActivityProjection
             x.activity.CourseSectionId is long id && courses.TryGetValue(id, out var course) ? course : null,
             folios.GetValueOrDefault(x.occurrence.Id),
             roomLabels.Where(room => room.ActivityOccurrenceId == x.occurrence.Id)
-                .Select(room => room.Name).ToArray())).ToList();
+                .Select(room => room.Name).ToArray(), professorNames[x.activity.Id].ToArray())).ToList();
     }
 
     internal sealed record DedicatedRow(ActivityOccurrence Occurrence, Activity Activity, CourseSection? Course,
-        long? Folio, string[] Rooms);
+        long? Folio, string[] Rooms, string[] Professors);
 }

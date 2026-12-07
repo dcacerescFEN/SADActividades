@@ -44,13 +44,15 @@ public sealed class GetDedicatedActivitiesHandler(ISadActivitiesContext db, IApi
 
     /// <summary>Traduce una fila materializada al DTO público; única definición del formato.</summary>
     internal static DedicatedActivityRowDTO Row(DedicatedActivityProjection.DedicatedRow row) => new(
-        row.Occurrence.Id.ToString(CultureInfo.InvariantCulture), row.Folio, row.Activity.Title, row.Activity.Type,
+        row.Occurrence.Id.ToString(CultureInfo.InvariantCulture), row.Folio, row.Occurrence.DisplayTitle(row.Activity), row.Activity.Type,
         Category(row.Activity.IsTeaching), row.Course?.CourseCode, row.Course?.SectionCode,
         row.Occurrence.StartsAt.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
         row.Occurrence.StartsAt.ToString("HH:mm", CultureInfo.InvariantCulture),
         row.Occurrence.EndsAt.ToString("HH:mm", CultureInfo.InvariantCulture),
         row.Rooms.Length == 0 ? null : string.Join(" · ", row.Rooms),
-        row.Activity.Published, row.Occurrence.Suspended);
+        row.Occurrence.IsPublished(row.Activity), row.Occurrence.Suspended,
+        row.Professors.Length == 0 ? null : string.Join(" · ", row.Professors), row.Occurrence.ModuleCode,
+        row.Course?.PostgraduateStudentType, row.Course?.PostgraduateModality, row.Course?.PostgraduateCohort);
 
     internal static string Category(bool? teaching) =>
         teaching switch { true => "DOCENCIA", false => "OTRO", null => "SIN_CLASIFICAR" };

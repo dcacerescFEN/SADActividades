@@ -13,10 +13,17 @@ namespace Application.Activities.Commands.CreateActivity;
 /// <param name="RepeatUntil">Fecha límite inclusiva de la serie; nula mantiene el alta de una sola ocurrencia.</param>
 public sealed record CreateActivity(string Type, string Title, string? Description, bool IsTeaching, DateOnly Date,
     TimeOnly Start, TimeOnly End, bool Published, string? Period, string? CourseCode, string? SectionCode, string Actor,
-    DateOnly? RepeatUntil = null) : IRequest<ApiResponse<CreateActivityResult>>;
+    DateOnly? RepeatUntil = null, CreateActivityRoomSelection? Rooms = null, IReadOnlyList<long>? ProfessorIds = null,
+    ActivityScheduleDetails? Schedule = null)
+    : IRequest<ApiResponse<CreateActivityResult>>;
+
+public sealed record CreateActivityRoomSelection(IReadOnlyList<long> Ids, IReadOnlySet<string> Permissions);
 
 /// <summary>Resultado del alta: creada, curso no disponible o serie fuera de los límites admitidos.</summary>
-public enum CreateActivityOutcome { Created, CourseUnavailable, InvalidSeries }
+public enum CreateActivityOutcome
+{
+    Created, CourseUnavailable, InvalidSeries, RoomUnavailable, RoomForbidden, RoomConflict, ProfessorUnavailable, ScheduleUnavailable,
+}
 
 /// <summary>
 /// Resultado del alta con el detalle de la primera ocurrencia y los identificadores de la serie,
@@ -37,6 +44,17 @@ public sealed class CreateActivityHandler(ISadActivitiesContext db, IApiResponse
 
         await using var transaction = await db.BeginTransactionAsync(cancellationToken);
 
+        var moduleCode = ActivityScheduleDetails.Key(request.Schedule?.ModuleCode);
+        var loanUsername = ActivityScheduleDetails.Key(request.Schedule?.LoanUsername);
+        if (loanUsername is not null && !await ActivityScheduleDetails.LoanUserExists(db, loanUsername, cancellationToken))
+            return Rejected(CreateActivityOutcome.ScheduleUnavailable);
+        if (moduleCode is not null)
+        {
+            foreach (var date in dates)
+                if (!await ActivityScheduleDetails.ModuleMatches(db, moduleCode, date, request.Start, request.End, cancellationToken))
+                    return Rejected(CreateActivityOutcome.ScheduleUnavailable);
+        }
+
         long? courseSectionId = null;
         if (request.IsTeaching)
         {
@@ -50,6 +68,27 @@ public sealed class CreateActivityHandler(ISadActivitiesContext db, IApiResponse
             courseSectionId = course;
         }
 
+        List<Room> selectedRooms = [];
+        if (request.Rooms is { Ids.Count: > 0 } selection)
+        {
+            await db.LockRoomScheduleAsync(cancellationToken);
+            selectedRooms = await db.Rooms.Where(x => x.Active && selection.Ids.Contains(x.Id))
+                .ToListAsync(cancellationToken);
+            if (selectedRooms.Count != selection.Ids.Count)
+                return Rejected(CreateActivityOutcome.RoomUnavailable);
+            if (selectedRooms.Any(room => !RoomSchedule.CanAssign(room, selection.Permissions)))
+                return Rejected(CreateActivityOutcome.RoomForbidden);
+            foreach (var date in dates)
+                if (await RoomSchedule.OccupiedRoomIds(db, date.ToDateTime(request.Start), date.ToDateTime(request.End))
+                    .AnyAsync(id => selection.Ids.Contains(id), cancellationToken))
+                    return Rejected(CreateActivityOutcome.RoomConflict);
+        }
+
+        var professors = request.ProfessorIds ?? [];
+        if (professors.Count > 0 && (!request.IsTeaching || await db.Professors
+            .CountAsync(x => x.Active && professors.Contains(x.Id), cancellationToken) != professors.Count))
+            return Rejected(CreateActivityOutcome.ProfessorUnavailable);
+
         var activity = new Activity
         {
             Type = request.Type,
@@ -57,22 +96,41 @@ public sealed class CreateActivityHandler(ISadActivitiesContext db, IApiResponse
             Description = request.Description,
             Published = request.Published,
             IsTeaching = request.IsTeaching,
-            // Una actividad docente queda pendiente de profesores verificados hasta la etapa 5.
-            NeedsProfessorAssignment = request.IsTeaching,
+            NeedsProfessorAssignment = request.IsTeaching && professors.Count == 0,
             CourseSectionId = courseSectionId,
         };
         db.Activities.Add(activity);
         await db.SaveChangesAsync(cancellationToken);
 
+        db.ActivityProfessors.AddRange(professors.Select(id => new ActivityProfessor
+        {
+            ActivityId = activity.Id, ProfessorId = id,
+        }));
+
         var occurrences = dates.Select(date => new ActivityOccurrence
         {
             ActivityId = activity.Id,
+            Title = request.Title,
+            Description = request.Description,
+            Published = request.Published,
             StartsAt = date.ToDateTime(request.Start),
             EndsAt = date.ToDateTime(request.End),
             Suspended = false,
+            ModuleCode = moduleCode,
+            LoanUsername = loanUsername,
         }).ToList();
         db.ActivityOccurrences.AddRange(occurrences);
         await db.SaveChangesAsync(cancellationToken);
+
+        if (request.Rooms is { Ids.Count: > 0 } assignments)
+        {
+            db.OccurrenceRooms.AddRange(from occurrence in occurrences
+                                        from roomId in assignments.Ids
+                                        select new OccurrenceRoom { ActivityOccurrenceId = occurrence.Id, RoomId = roomId });
+            foreach (var occurrence in occurrences)
+                ActivityNotifications.Enqueue(db, occurrence, request.Title, selectedRooms.Select(x => x.SadCode),
+                    "alta", cancelBloomberg: true);
+        }
 
         db.ActivityAudits.Add(new ActivityAudit
         {
@@ -94,6 +152,9 @@ public sealed class CreateActivityHandler(ISadActivitiesContext db, IApiResponse
                 activity.Description, rows[0].Course?.Period),
             [.. occurrences.Select(x => x.Id.ToString(CultureInfo.InvariantCulture))]));
     }
+
+    private ApiResponse<CreateActivityResult> Rejected(CreateActivityOutcome outcome) =>
+        responses.Success(new CreateActivityResult(outcome, null, []));
 
     /// <summary>
     /// Cuerpo de auditoría del alta: el individual conserva su forma anterior y la serie agrega

@@ -13,6 +13,7 @@ public sealed class ActivityEndpoints : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
+        if (DedicatedActivityEndpoints.PilotEnabled(app)) return;
         var group = app.MapGroup("/api/activities")
             // Acceso al módulo y consulta son permisos independientes: ninguno implica al otro.
             .RequireAuthorization(Permission.ACTIVITY_ACCESS, Permission.VIEW_CALENDAR)

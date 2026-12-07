@@ -13,11 +13,11 @@ namespace Application.Activities.Commands.UpdateActivity;
 /// <param name="Actor">Identidad del usuario autenticado, derivada por el servidor.</param>
 public sealed record UpdateActivity(long OccurrenceId, bool IsTeaching, string Title, string? Description, bool Published,
     DateOnly Date, TimeOnly Start, TimeOnly End, string? Period, string? CourseCode, string? SectionCode,
-    byte[] ActivityRowVersion, byte[] OccurrenceRowVersion, string Actor)
+    byte[] ActivityRowVersion, byte[] OccurrenceRowVersion, string Actor, ActivityScheduleDetails? Schedule = null)
     : IRequest<ApiResponse<UpdateActivityResult>>;
 
 /// <summary>Resultado de la edición; ningún estado distinto de <c>Updated</c> escribe datos.</summary>
-public enum UpdateActivityOutcome { Updated, NotFound, CategoryMismatch, CourseMismatch, CourseUnavailable, StaleVersion }
+public enum UpdateActivityOutcome { Updated, NotFound, CategoryMismatch, CourseMismatch, CourseUnavailable, StaleVersion, RoomConflict, ScheduleUnavailable }
 
 public sealed record UpdateActivityResult(UpdateActivityOutcome Outcome, DedicatedActivityDetailDTO? Activity);
 
@@ -32,6 +32,7 @@ public sealed class UpdateActivityHandler(ISadActivitiesContext db, IApiResponse
         CancellationToken cancellationToken)
     {
         await using var transaction = await db.BeginTransactionAsync(cancellationToken);
+        await db.LockRoomScheduleAsync(cancellationToken);
 
         // Solo se editan ocurrencias vigentes; una ocurrencia eliminada lógicamente no existe para la edición.
         var occurrence = await db.ActivityOccurrences
@@ -64,12 +65,38 @@ public sealed class UpdateActivityHandler(ISadActivitiesContext db, IApiResponse
             if (!course.Active) return Outcome(UpdateActivityOutcome.CourseUnavailable);
         }
 
-        activity.Title = request.Title;
-        activity.Description = request.Description;
-        activity.Published = request.Published;
+        var start = request.Date.ToDateTime(request.Start);
+        var end = request.Date.ToDateTime(request.End);
+        var scheduleChanged = start != occurrence.StartsAt || end != occurrence.EndsAt;
+        var moduleCode = request.Schedule?.ModuleCode is null ? occurrence.ModuleCode
+            : ActivityScheduleDetails.Key(request.Schedule.ModuleCode);
+        var loanUsername = request.Schedule?.LoanUsername is null ? occurrence.LoanUsername
+            : ActivityScheduleDetails.Key(request.Schedule.LoanUsername);
+        if (moduleCode is not null && (scheduleChanged || moduleCode != occurrence.ModuleCode)
+            && !await ActivityScheduleDetails.ModuleMatches(db, moduleCode, request.Date, request.Start, request.End, cancellationToken))
+            return Outcome(UpdateActivityOutcome.ScheduleUnavailable);
+        if (loanUsername is not null && loanUsername != occurrence.LoanUsername
+            && !await ActivityScheduleDetails.LoanUserExists(db, loanUsername, cancellationToken))
+            return Outcome(UpdateActivityOutcome.ScheduleUnavailable);
+        if (scheduleChanged)
+        {
+            var occupied = RoomSchedule.OccupiedRoomIds(db, start, end, occurrence.Id);
+            if (await db.OccurrenceRooms.AnyAsync(link => link.ActivityOccurrenceId == occurrence.Id
+                    && occupied.Contains(link.RoomId), cancellationToken))
+                return Outcome(UpdateActivityOutcome.RoomConflict);
+        }
+
+        occurrence.Title = request.Title;
+        occurrence.Description = request.Description;
+        occurrence.Published = request.Published;
+        occurrence.ModuleCode = moduleCode;
+        occurrence.LoanUsername = loanUsername;
         // El tipo, el curso, las salas y los profesores permanecen intactos.
-        occurrence.StartsAt = request.Date.ToDateTime(request.Start);
-        occurrence.EndsAt = request.Date.ToDateTime(request.End);
+        occurrence.StartsAt = start;
+        occurrence.EndsAt = end;
+        db.MarkOccurrenceChanged(occurrence);
+        ActivityNotifications.Enqueue(db, occurrence, request.Title,
+            await ActivityNotifications.RoomsAsync(db, occurrence.Id, cancellationToken), "edicion", scheduleChanged);
 
         db.ActivityAudits.Add(new ActivityAudit
         {

@@ -20,10 +20,19 @@ public interface ISadActivitiesContext
     DbSet<ActivityAudit> ActivityAudits { get; }
     DbSet<LegacyActivityMap> LegacyActivityMaps { get; }
     DbSet<NotificationOutboxEntry> NotificationOutbox { get; }
+    DbSet<ExternalActivityOccurrence> ExternalActivityOccurrences { get; }
+    DbSet<ScheduleModule> ScheduleModules { get; }
+    DbSet<LoanUser> LoanUsers { get; }
 
     /// <summary>Persiste los cambios pendientes del contexto.</summary>
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Abre una transacción explícita para una operación de escritura.</summary>
     Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Serializa los cambios de ocupación hasta que finalice la transacción actual.</summary>
+    Task LockRoomScheduleAsync(CancellationToken cancellationToken);
+
+    /// <summary>Renueva la versión de concurrencia de la ocurrencia dentro del guardado.</summary>
+    void MarkOccurrenceChanged(ActivityOccurrence occurrence);
 }

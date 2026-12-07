@@ -3,13 +3,13 @@ using Infrastructure.Data.Import;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
-const string usage = "Uso: LegacyTrialImport init <sufijo> | import <sufijo> <ruta-json>";
+const string usage = "Uso: LegacyTrialImport init <sufijo> | import <sufijo> <ruta-json> | history <directorio> [--apply]";
 if (args is ["--help"] or ["-h"])
 {
     Console.WriteLine(usage);
     return 0;
 }
-if (args is not ["init", _] and not ["import", _, _])
+if (args is not ["init", _] and not ["import", _, _] and not ["history", _] and not ["history", _, "--apply"])
 {
     Console.Error.WriteLine(usage);
     return 2;
@@ -17,6 +17,9 @@ if (args is not ["init", _] and not ["import", _, _])
 
 try
 {
+    if (args[0] == "history")
+        return await PilotHistory.RunAsync(args[1], apply: args.Length == 3);
+
     var connection = new SqlConnectionStringBuilder
     {
         DataSource = @"(localdb)\SadActivitiesTrial",
@@ -46,9 +49,14 @@ try
     Console.WriteLine($"Insertadas: {result.Inserted}; sin cambios: {result.Unchanged}; ocurrencias: {result.Occurrences}; vínculos de sala: {result.RoomLinks}.");
     return 0;
 }
+catch (InvalidDataException error)
+{
+    Console.Error.WriteLine(error.Message);
+    return 1;
+}
 catch (Exception error) when (error is IOException or InvalidDataException or JsonException or InvalidOperationException or SqlException
     or DbUpdateException or ArgumentException or UnauthorizedAccessException or OperationCanceledException)
 {
-    Console.Error.WriteLine($"No se completó el ensayo ({error.GetType().Name}). Revisa el destino local, la migración y la muestra.");
+    Console.Error.WriteLine($"No se completó la operación ({error.GetType().Name}). Revisa el destino, la migración y los lotes.");
     return 1;
 }
